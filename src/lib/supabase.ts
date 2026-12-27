@@ -21,9 +21,11 @@ function getSupabaseEnv() {
 export function createSupabaseServerClient({
 	request,
 	cookies,
+	onHeaders,
 }: {
 	request: Request;
 	cookies: AstroCookies;
+	onHeaders?: (headers: Record<string, string>) => void;
 }) {
 	const { supabaseUrl, supabasePublishableKey } = getSupabaseEnv();
 	const isHttps =
@@ -37,7 +39,10 @@ export function createSupabaseServerClient({
 					({ name, value }) => ({ name, value: value ?? '' })
 				);
 			},
-			setAll(cookiesToSet: { name: string; value: string; options: CookieOptions }[]) {
+			setAll(
+				cookiesToSet: { name: string; value: string; options: CookieOptions }[],
+				headers?: Record<string, string>
+			) {
 				for (const { name, value, options } of cookiesToSet) {
 					cookies.set(name, value, {
 						...options,
@@ -47,6 +52,9 @@ export function createSupabaseServerClient({
 						secure: isHttps,
 					});
 				}
+				if (headers && onHeaders) {
+					onHeaders(headers);
+				}
 			},
 		},
 	});
@@ -54,7 +62,7 @@ export function createSupabaseServerClient({
 
 /**
  * Cliente privilegiado solo para operaciones del lado servidor
- * (p. ej. resolver username -> email en /api/auth/login).
+ * (p. ej. resolver username -> email en /api/auth/login o gestión de usuarios admin).
  * Nunca debe exponerse al navegador ni usar prefijo PUBLIC_.
  */
 export function createSupabaseAdminClient() {

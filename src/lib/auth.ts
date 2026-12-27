@@ -1,6 +1,8 @@
 export const USER_ROLES = ['admin', 'cajero', 'almacen', 'repartidor'] as const;
 export type AppRole = (typeof USER_ROLES)[number];
 
+export const USERNAME_REGEX = /^[a-z0-9._-]{3,30}$/;
+
 export const ROLE_LABELS: Record<AppRole, string> = {
 	admin: 'Administrador',
 	cajero: 'Cajero',
@@ -11,6 +13,41 @@ export const ROLE_LABELS: Record<AppRole, string> = {
 export function getRoleLabel(role?: string | null): string {
 	if (!role) return 'Cajero';
 	return ROLE_LABELS[role as AppRole] ?? role;
+}
+
+export const LOGIN_ERROR_MESSAGES = {
+	missing_fields: 'Ingresa tu usuario o correo electrónico y contraseña.',
+	invalid_credentials: 'Usuario, correo o contraseña incorrectos.',
+	inactive: 'Tu cuenta está desactivada. Contacta al administrador.',
+	email_unconfirmed: 'Tu correo aún no ha sido confirmado en Supabase.',
+	rate_limited: 'Demasiados intentos. Espera un momento e intenta de nuevo.',
+	invalid_email: 'El formato del correo electrónico no es válido.',
+	network: 'Error de conexión con el servidor de autenticación.',
+	missing_secret_key:
+		'El inicio de sesión con usuario requiere configurar SUPABASE_SECRET_KEY en el servidor (.env). Mientras tanto, ingresa con tu correo electrónico.',
+	unknown: 'No se pudo iniciar sesión. Verifica tus credenciales.',
+} as const;
+
+export type LoginErrorCode = keyof typeof LOGIN_ERROR_MESSAGES;
+
+export function getLoginErrorMessage(code?: string | null): string | null {
+	if (!code) return null;
+	return LOGIN_ERROR_MESSAGES[code as LoginErrorCode] ?? null;
+}
+
+export function getLoginErrorCode(message?: string): LoginErrorCode {
+	if (!message) return 'unknown';
+	const normalized = message.toLowerCase();
+
+	if (normalized.includes('invalid login credentials')) return 'invalid_credentials';
+	if (normalized.includes('banned')) return 'inactive';
+	if (normalized.includes('email not confirmed')) return 'email_unconfirmed';
+	if (normalized.includes('too many requests') || normalized.includes('rate limit')) {
+		return 'rate_limited';
+	}
+	if (normalized.includes('invalid email')) return 'invalid_email';
+	if (normalized.includes('network') || normalized.includes('fetch')) return 'network';
+	return 'unknown';
 }
 
 export interface JwtClaims {
@@ -48,26 +85,5 @@ export function formatUnixDate(unixSeconds?: number): string {
 }
 
 export function translateAuthError(message?: string): string {
-	if (!message) return 'No se pudo iniciar sesión. Intenta de nuevo.';
-	const normalized = message.toLowerCase();
-
-	if (normalized.includes('invalid login credentials')) {
-		return 'Correo o contraseña incorrectos.';
-	}
-	if (normalized.includes('email not confirmed')) {
-		return 'Tu correo aún no ha sido confirmado en Supabase.';
-	}
-	if (normalized.includes('too many requests') || normalized.includes('rate limit')) {
-		return 'Demasiados intentos. Espera un momento e intenta de nuevo.';
-	}
-	if (normalized.includes('invalid email')) {
-		return 'El formato del correo electrónico no es válido.';
-	}
-	if (normalized.includes('banned')) {
-		return 'Tu cuenta está desactivada. Contacta al administrador.';
-	}
-	if (normalized.includes('network') || normalized.includes('fetch')) {
-		return 'Error de conexión con el servidor de autenticación.';
-	}
-	return 'No se pudo iniciar sesión. Verifica tus credenciales.';
+	return LOGIN_ERROR_MESSAGES[getLoginErrorCode(message)];
 }

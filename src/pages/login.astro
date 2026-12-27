@@ -1,7 +1,8 @@
 ---
 import Layout from '../layouts/Layout.astro';
+import { getLoginErrorMessage } from '../lib/auth';
 
-const errorMessage = Astro.url.searchParams.get('error');
+const errorMessage = getLoginErrorMessage(Astro.url.searchParams.get('error'));
 const initialIdentifier =
 	Astro.url.searchParams.get('identifier') ?? Astro.url.searchParams.get('email') ?? '';
 ---

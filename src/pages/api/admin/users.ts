@@ -1,9 +1,8 @@
 import type { APIRoute } from 'astro';
-import { USER_ROLES } from '../../../lib/auth';
+import { USER_ROLES, USERNAME_REGEX } from '../../../lib/auth';
 import { createSupabaseAdminClient } from '../../../lib/supabase';
 
 const ALLOWED_ROLES = new Set<string>(USER_ROLES);
-const USERNAME_REGEX = /^[a-z0-9._-]{3,30}$/;
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PROFILE_COLUMNS = 'id, email, full_name, username, role, is_active, created_at, updated_at';
 
@@ -62,12 +61,12 @@ export const POST: APIRoute = async ({ request, locals }) => {
 		return json({ error: 'La contraseña temporal debe tener al menos 6 caracteres.' }, 400);
 	}
 
-	// Validar duplicado de username antes de crear en Auth
+	// Validar duplicado de username (coincidencia exacta) antes de crear en Auth
 	if (rawUsername) {
 		const { data: existingUsername } = await adminClient
 			.from('profiles')
 			.select('id')
-			.ilike('username', rawUsername)
+			.eq('username', rawUsername)
 			.maybeSingle();
 
 		if (existingUsername) {
