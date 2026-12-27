@@ -1,0 +1,460 @@
+---
+import AppLayout from '../layouts/AppLayout.astro';
+
+const user = Astro.locals.user;
+const profile = Astro.locals.profile;
+
+if (!user) {
+	return Astro.redirect('/login', 302);
+}
+
+const role = profile?.role ?? 'cajero';
+const isDriver = role === 'repartidor';
+const canCreate = role === 'admin' || role === 'almacen' || role === 'cajero';
+const canAssign = role === 'admin' || role === 'almacen';
+
+const [deliveriesRes, driversRes, salesRes] = await Promise.all([
+	Astro.locals.supabase
+		.from('deliveries')
+		.select(
+			'id, sale_id, customer_name, customer_phone, address, notes, assigned_to, status, delivered_at, created_at, driver:assigned_to(id, full_name, username, email), sales(id, folio, total)'
+		)
+		.order('created_at', { ascending: false })
+		.limit(100),
+	canAssign
+		? Astro.locals.supabase
+				.from('profiles')
+				.select('id, full_name, username, email')
+				.eq('role', 'repartidor')
+				.eq('is_active', true)
+				.order('full_name', { ascending: true })
+		: Promise.resolve({ data: [] }),
+	canCreate
+		? Astro.locals.supabase
+				.from('sales')
+				.select('id, folio, total')
+				.eq('status', 'completada')
+				.order('created_at', { ascending: false })
+				.limit(30)
+		: Promise.resolve({ data: [] }),
+]);
+
+interface DeliveryRow {
+	id: string;
+	customer_name: string;
+	customer_phone: string | null;
+	address: string;
+	notes: string | null;
+	assigned_to: string | null;
+	status: 'pendiente' | 'en_camino' | 'entregado' | 'cancelado';
+	delivered_at: string | null;
+	created_at: string;
+	driver?: { id: string; full_name: string | null; username: string | null; email: string | null } | null;
+	sales?: { id: string; folio: number; total: number } | null;
+}
+
+const deliveries = (deliveriesRes.data ?? []) as unknown as DeliveryRow[];
+const drivers = driversRes.data ?? [];
+const recentSales = salesRes.data ?? [];
+
+const pendingCount = deliveries.filter((d) => d.status === 'pendiente').length;
+const inRouteCount = deliveries.filter((d) => d.status === 'en_camino').length;
+const deliveredCount = deliveries.filter((d) => d.status === 'entregado').length;
+
+const statusLabel: Record<DeliveryRow['status'], string> = {
+	pendiente: 'Pendiente',
+	en_camino: 'En camino',
+	entregado: 'Entregado',
+	cancelado: 'Cancelado',
+};
+
+const statusClass: Record<DeliveryRow['status'], string> = {
+	pendiente: 'border-amber-200 bg-amber-50 text-amber-800',
+	en_camino: 'border-sky-200 bg-sky-50 text-sky-700',
+	entregado: 'border-emerald-200 bg-emerald-50 text-emerald-700',
+	cancelado: 'border-slate-200 bg-slate-100 text-slate-600',
+};
+
+const formatDateTime = (iso?: string | null) => {
+	if (!iso) return 'N/D';
+	return new Intl.DateTimeFormat('es-MX', {
+		dateStyle: 'short',
+		timeStyle: 'short',
+	}).format(new Date(iso));
+};
+---
+
+<AppLayout title="Kaja+ | Entregas" pageTitle="Entregas y pedidos">
+	<div class="mb-6 flex flex-wrap items-center justify-between gap-4">
+		<div>
+			<h1 class="text-2xl font-bold tracking-tight text-slate-900">
+				{isDriver ? 'Mis entregas asignadas' : 'Entregas y pedidos'}
+			</h1>
+			<p class="mt-1 text-sm text-slate-500">
+				{isDriver
+					? 'Actualiza el estado de tus pedidos en ruta desde tu móvil.'
+					: 'Crea pedidos a domicilio, asigna repartidores y da seguimiento en tiempo real.'}
+			</p>
+		</div>
+
+		{canCreate && (
+			<button
+				type="button"
+				id="open-create-btn"
+				class="inline-flex items-center gap-2 rounded-xl bg-kaja-primary px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-kaja-primary-light"
+			>
+				<svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
+					<path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
+				</svg>
+				Nuevo pedido
+			</button>
+		)}
+	</div>
+
+	{deliveriesRes.error && (
+		<div class="mb-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+			No se pudieron cargar las entregas desde Supabase.
+		</div>
+	)}
+
+	<!-- KPIs -->
+	<section class="mb-6 grid gap-4 sm:grid-cols-3">
+		<div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+			<p class="text-xs font-medium uppercase tracking-wider text-slate-500">Pendientes</p>
+			<p class="mt-2 text-3xl font-bold text-kaja-accent-dark tabular-nums">{pendingCount}</p>
+		</div>
+		<div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+			<p class="text-xs font-medium uppercase tracking-wider text-slate-500">En camino</p>
+			<p class="mt-2 text-3xl font-bold text-sky-700 tabular-nums">{inRouteCount}</p>
+		</div>
+		<div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+			<p class="text-xs font-medium uppercase tracking-wider text-slate-500">Entregadas</p>
+			<p class="mt-2 text-3xl font-bold text-emerald-700 tabular-nums">{deliveredCount}</p>
+		</div>
+	</section>
+
+	{isDriver ? (
+		<div class="grid gap-4 sm:grid-cols-2">
+			{deliveries.length > 0 ? (
+				deliveries.map((d) => (
+					<article class="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+						<div>
+							<div class="flex items-start justify-between gap-2">
+								<h2 class="text-base font-bold text-slate-900">{d.customer_name}</h2>
+								<span class={`shrink-0 rounded-full border px-2.5 py-0.5 text-xs font-semibold ${statusClass[d.status]}`}>
+									{statusLabel[d.status]}
+								</span>
+							</div>
+							<p class="mt-2 text-sm text-slate-700">{d.address}</p>
+							{d.customer_phone && (
+								<a href={`tel:${d.customer_phone}`} class="mt-1 inline-block text-xs font-semibold text-kaja-primary hover:underline">
+									Tel: {d.customer_phone}
+								</a>
+							)}
+							{d.notes && (
+								<p class="mt-2 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
+									{d.notes}
+								</p>
+							)}
+							<p class="mt-2 text-[11px] text-slate-400">
+								{d.sales ? `Venta #${d.sales.folio} · ` : ''}{formatDateTime(d.created_at)}
+							</p>
+						</div>
+
+						{d.status === 'pendiente' && (
+							<button
+								type="button"
+								data-driver-status="en_camino"
+								data-id={d.id}
+								class="mt-4 w-full rounded-xl bg-sky-600 px-4 py-3 text-sm font-bold text-white transition hover:bg-sky-700"
+							>
+								Iniciar ruta
+							</button>
+						)}
+						{d.status === 'en_camino' && (
+							<button
+								type="button"
+								data-driver-status="entregado"
+								data-id={d.id}
+								class="mt-4 w-full rounded-xl bg-emerald-600 px-4 py-3 text-sm font-bold text-white transition hover:bg-emerald-700"
+							>
+								Marcar entregado
+							</button>
+						)}
+					</article>
+				))
+			) : (
+				<div class="rounded-2xl border border-slate-200 bg-white px-6 py-12 text-center sm:col-span-2">
+					<p class="text-sm font-semibold text-slate-700">No tienes entregas asignadas por ahora</p>
+				</div>
+			)}
+		</div>
+	) : (
+		<section class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
+			<div class="overflow-x-auto">
+				<table class="min-w-full divide-y divide-slate-200 text-sm">
+					<thead class="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
+						<tr>
+							<th class="px-5 py-3.5">Cliente</th>
+							<th class="px-5 py-3.5">Dirección</th>
+							<th class="px-5 py-3.5">Repartidor</th>
+							<th class="px-5 py-3.5">Estado</th>
+							<th class="px-5 py-3.5">Creado</th>
+							{canAssign && <th class="px-5 py-3.5 text-right">Gestión</th>}
+						</tr>
+					</thead>
+					<tbody class="divide-y divide-slate-100">
+						{deliveries.map((d) => {
+							const driverName =
+								d.driver?.full_name?.trim() ||
+								(d.driver?.username ? `@${d.driver.username}` : d.driver?.email) ||
+								'Sin asignar';
+							return (
+								<tr class="transition hover:bg-slate-50/70">
+									<td class="px-5 py-3.5">
+										<p class="font-semibold text-slate-900">{d.customer_name}</p>
+										{d.customer_phone && (
+											<p class="text-xs text-slate-500">{d.customer_phone}</p>
+										)}
+										{d.sales && (
+											<p class="mt-0.5 font-mono text-[11px] text-kaja-primary">
+												Venta #{d.sales.folio}
+											</p>
+										)}
+									</td>
+									<td class="max-w-xs px-5 py-3.5 text-slate-600">
+										<p class="truncate">{d.address}</p>
+										{d.notes && (
+											<p class="truncate text-xs text-slate-400">{d.notes}</p>
+										)}
+									</td>
+									<td class="whitespace-nowrap px-5 py-3.5 text-slate-700">{driverName}</td>
+									<td class="whitespace-nowrap px-5 py-3.5">
+										<span class={`inline-flex rounded-full border px-2.5 py-0.5 text-xs font-semibold ${statusClass[d.status]}`}>
+											{statusLabel[d.status]}
+										</span>
+									</td>
+									<td class="whitespace-nowrap px-5 py-3.5 text-xs tabular-nums text-slate-500">
+										{formatDateTime(d.created_at)}
+									</td>
+									{canAssign && (
+										<td class="whitespace-nowrap px-5 py-3.5 text-right">
+											<button
+												type="button"
+												class="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:border-kaja-primary hover:text-kaja-primary"
+												data-manage-btn
+												data-id={d.id}
+												data-status={d.status}
+												data-driver={d.assigned_to ?? ''}
+												data-name={d.customer_name}
+											>
+												Gestionar
+											</button>
+										</td>
+									)}
+								</tr>
+							);
+						})}
+					</tbody>
+				</table>
+			</div>
+
+			{deliveries.length === 0 && (
+				<div class="px-6 py-12 text-center">
+					<p class="text-sm font-semibold text-slate-700">Aún no hay entregas registradas</p>
+				</div>
+			)}
+		</section>
+	)}
+
+	<!-- Modal: Nuevo pedido -->
+	{canCreate && (
+		<div id="create-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[1px]">
+			<div class="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl">
+				<h2 class="text-lg font-bold text-slate-900">Nuevo pedido a domicilio</h2>
+				<form id="create-form" class="mt-4 space-y-3.5">
+					<div>
+						<label for="c-name" class="mb-1 block text-xs font-semibold text-slate-700">Cliente *</label>
+						<input id="c-name" required maxlength="120" class="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm" />
+					</div>
+					<div>
+						<label for="c-phone" class="mb-1 block text-xs font-semibold text-slate-700">Teléfono</label>
+						<input id="c-phone" maxlength="40" class="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm" />
+					</div>
+					<div>
+						<label for="c-address" class="mb-1 block text-xs font-semibold text-slate-700">Dirección *</label>
+						<textarea id="c-address" rows="2" required maxlength="300" class="w-full resize-none rounded-xl border border-slate-300 px-3.5 py-2 text-sm"></textarea>
+					</div>
+					{recentSales.length > 0 && (
+						<div>
+							<label for="c-sale" class="mb-1 block text-xs font-semibold text-slate-700">Venta asociada (opcional)</label>
+							<select id="c-sale" class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm">
+								<option value="">Sin vincular</option>
+								{recentSales.map((s) => (
+									<option value={s.id}>Venta #{s.folio}</option>
+								))}
+							</select>
+						</div>
+					)}
+					{canAssign && (
+						<div>
+							<label for="c-driver" class="mb-1 block text-xs font-semibold text-slate-700">Repartidor (opcional)</label>
+							<select id="c-driver" class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm">
+								<option value="">Sin asignar</option>
+								{drivers.map((dr) => (
+									<option value={dr.id}>{dr.full_name || dr.username || dr.email}</option>
+								))}
+							</select>
+						</div>
+					)}
+					<div>
+						<label for="c-notes" class="mb-1 block text-xs font-semibold text-slate-700">Notas / Referencias</label>
+						<input id="c-notes" maxlength="400" class="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm" />
+					</div>
+					<p id="c-error" class="hidden rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700"></p>
+					<div class="flex justify-end gap-2 pt-2">
+						<button type="button" data-close="create-modal" class="rounded-xl border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700">Cancelar</button>
+						<button type="submit" class="rounded-xl bg-kaja-primary px-4 py-2 text-sm font-semibold text-white hover:bg-kaja-primary-light">Crear pedido</button>
+					</div>
+				</form>
+			</div>
+		</div>
+	)}
+
+	<!-- Modal: Gestionar entrega -->
+	{canAssign && (
+		<div id="manage-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[1px]">
+			<div class="w-full max-w-sm rounded-2xl bg-white p-6 shadow-xl">
+				<h2 id="m-title" class="text-lg font-bold text-slate-900">Gestionar entrega</h2>
+				<form id="manage-form" class="mt-4 space-y-4">
+					<input type="hidden" id="m-id" />
+					<div>
+						<label for="m-driver" class="mb-1 block text-xs font-semibold text-slate-700">Repartidor</label>
+						<select id="m-driver" class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm">
+							<option value="">Sin asignar</option>
+							{drivers.map((dr) => (
+								<option value={dr.id}>{dr.full_name || dr.username || dr.email}</option>
+							))}
+						</select>
+					</div>
+					<div>
+						<label for="m-status" class="mb-1 block text-xs font-semibold text-slate-700">Estado</label>
+						<select id="m-status" class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm">
+							<option value="pendiente">Pendiente</option>
+							<option value="en_camino">En camino</option>
+							<option value="entregado">Entregado</option>
+							<option value="cancelado">Cancelado</option>
+						</select>
+					</div>
+					<p id="m-error" class="hidden rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700"></p>
+					<div class="flex justify-end gap-2">
+						<button type="button" data-close="manage-modal" class="rounded-xl border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700">Cancelar</button>
+						<button type="submit" class="rounded-xl bg-kaja-primary px-4 py-2 text-sm font-semibold text-white hover:bg-kaja-primary-light">Guardar</button>
+					</div>
+				</form>
+			</div>
+		</div>
+	)}
+
+	<script>
+		const open = (id: string) => {
+			const el = document.getElementById(id);
+			el?.classList.remove('hidden');
+			el?.classList.add('flex');
+		};
+		const close = (id: string) => {
+			const el = document.getElementById(id);
+			el?.classList.add('hidden');
+			el?.classList.remove('flex');
+		};
+
+		document.getElementById('open-create-btn')?.addEventListener('click', () => open('create-modal'));
+		document.querySelectorAll<HTMLButtonElement>('[data-close]').forEach((btn) => {
+			btn.addEventListener('click', () => {
+				if (btn.dataset.close) close(btn.dataset.close);
+			});
+		});
+
+		document.getElementById('create-form')?.addEventListener('submit', async (e) => {
+			e.preventDefault();
+			const err = document.getElementById('c-error');
+			err?.classList.add('hidden');
+			const res = await fetch('/api/deliveries', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({
+					customer_name: (document.getElementById('c-name') as HTMLInputElement).value.trim(),
+					customer_phone: (document.getElementById('c-phone') as HTMLInputElement).value.trim() || null,
+					address: (document.getElementById('c-address') as HTMLTextAreaElement).value.trim(),
+					sale_id: (document.getElementById('c-sale') as HTMLSelectElement | null)?.value || null,
+					assigned_to: (document.getElementById('c-driver') as HTMLSelectElement | null)?.value || null,
+					notes: (document.getElementById('c-notes') as HTMLInputElement).value.trim() || null,
+				}),
+			});
+			const payload = await res.json().catch(() => ({}));
+			if (!res.ok) {
+				if (err) {
+					err.textContent = payload?.error || 'Error al crear el pedido.';
+					err.classList.remove('hidden');
+				}
+				return;
+			}
+			window.location.reload();
+		});
+
+		document.querySelectorAll<HTMLButtonElement>('[data-manage-btn]').forEach((btn) => {
+			btn.addEventListener('click', () => {
+				(document.getElementById('m-id') as HTMLInputElement).value = btn.dataset.id ?? '';
+				(document.getElementById('m-driver') as HTMLSelectElement).value = btn.dataset.driver ?? '';
+				(document.getElementById('m-status') as HTMLSelectElement).value = btn.dataset.status ?? 'pendiente';
+				const title = document.getElementById('m-title');
+				if (title) title.textContent = `Entrega: ${btn.dataset.name ?? ''}`;
+				open('manage-modal');
+			});
+		});
+
+		document.getElementById('manage-form')?.addEventListener('submit', async (e) => {
+			e.preventDefault();
+			const err = document.getElementById('m-error');
+			err?.classList.add('hidden');
+			const res = await fetch('/api/deliveries', {
+				method: 'PATCH',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({
+					id: (document.getElementById('m-id') as HTMLInputElement).value,
+					assigned_to: (document.getElementById('m-driver') as HTMLSelectElement).value || null,
+					status: (document.getElementById('m-status') as HTMLSelectElement).value,
+				}),
+			});
+			const payload = await res.json().catch(() => ({}));
+			if (!res.ok) {
+				if (err) {
+					err.textContent = payload?.error || 'Error al actualizar.';
+					err.classList.remove('hidden');
+				}
+				return;
+			}
+			window.location.reload();
+		});
+
+		// Botones rápidos para repartidor
+		document.querySelectorAll<HTMLButtonElement>('[data-driver-status]').forEach((btn) => {
+			btn.addEventListener('click', async () => {
+				btn.disabled = true;
+				const res = await fetch('/api/deliveries', {
+					method: 'PATCH',
+					headers: { 'Content-Type': 'application/json' },
+					body: JSON.stringify({
+						id: btn.dataset.id,
+						status: btn.dataset.driverStatus,
+					}),
+				});
+				if (res.ok) {
+					window.location.reload();
+				} else {
+					btn.disabled = false;
+				}
+			});
+		});
+	</script>
+</AppLayout>

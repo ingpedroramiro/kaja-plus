@@ -173,7 +173,7 @@ Cada fase desbloquea la siguiente y se puede ir marcando conforme se completa y 
 **Objetivo:** Dar seguimiento a pedidos a domicilio para el rol `repartidor`.
 
 ### Base de datos (Supabase)
-- [ ] Tabla `public.deliveries`:
+- [x] Tabla `public.deliveries`:
   - `id uuid primary key default gen_random_uuid()`
   - `sale_id uuid references public.sales(id)`
   - `customer_name text not null`
@@ -186,7 +186,7 @@ Cada fase desbloquea la siguiente y se puede ir marcando conforme se completa y 
   - `created_at`, `updated_at`
 
 ### UI y API
-- [ ] `src/pages/entregas.astro`:
+- [x] `src/pages/entregas.astro`:
   - Vista de **administración/almacén:** crear pedido, asignar repartidor, monitorear estado.
   - Vista móvil simple para **`repartidor`:** ver solo sus entregas asignadas y cambiar estado (`en_camino` → `entregado`).
 

@@ -10,6 +10,7 @@ const PROTECTED_PREFIXES = [
 	'/pos',
 	'/caja',
 	'/ventas',
+	'/entregas',
 ];
 const ADMIN_PREFIXES = ['/admin', '/api/admin'];
 const CSRF_PROTECTED_PREFIXES = [
@@ -19,6 +20,7 @@ const CSRF_PROTECTED_PREFIXES = [
 	'/api/inventory',
 	'/api/sales',
 	'/api/cash-register',
+	'/api/deliveries',
 ];
 const UNSAFE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
