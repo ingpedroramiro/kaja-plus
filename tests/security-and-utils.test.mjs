@@ -17,14 +17,24 @@ import {
 import {
 	formatDate,
 	formatDateTime,
+	getDateRangeBoundsIso,
+	getDateStringInTimeZone,
 	getInitials,
 	getRoleBadgeClass,
+	getTimeZoneOffset,
 } from '../src/lib/format.ts';
 import {
 	getCachedProfile,
 	invalidateProfileCache,
 	setCachedProfile,
 } from '../src/lib/profile-cache.ts';
+import {
+	allowsDecimalQuantity,
+	getQuantityStep,
+	isValidQuantityForUnit,
+} from '../src/lib/catalog.ts';
+import { checkRateLimit, resetRateLimit } from '../src/lib/rate-limit.ts';
+import { buildCsvResponse, csvEscape } from '../src/lib/csv.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const readSrc = (rel) => readFileSync(resolve(ROOT, rel), 'utf8');
@@ -231,5 +241,183 @@ describe('Caché de perfil y prefetch de rendimiento', () => {
 	test('astro.config.mjs y AppLayout.astro habilitan prefetch hover', () => {
 		assert.match(readSrc('astro.config.mjs'), /prefetch:\s*\{[\s\S]*defaultStrategy:\s*'hover'/);
 		assert.match(readSrc('src/layouts/AppLayout.astro'), /data-astro-prefetch="hover"/);
+	});
+});
+
+describe('Regla de decimales por unidad (src/lib/catalog.ts)', () => {
+	test('solo kg y lt permiten decimales', () => {
+		assert.equal(allowsDecimalQuantity('kg'), true);
+		assert.equal(allowsDecimalQuantity('lt'), true);
+		assert.equal(allowsDecimalQuantity('pza'), false);
+		assert.equal(allowsDecimalQuantity('caja'), false);
+		assert.equal(allowsDecimalQuantity('paq'), false);
+	});
+
+	test('getQuantityStep devuelve 0.001 para kg/lt y 1 para el resto', () => {
+		assert.equal(getQuantityStep('kg'), '0.001');
+		assert.equal(getQuantityStep('lt'), '0.001');
+		assert.equal(getQuantityStep('pza'), '1');
+		assert.equal(getQuantityStep('caja'), '1');
+		assert.equal(getQuantityStep('paq'), '1');
+	});
+
+	test('isValidQuantityForUnit rechaza decimales fuera de kg/lt y valores no finitos', () => {
+		assert.equal(isValidQuantityForUnit(1.5, 'kg'), true);
+		assert.equal(isValidQuantityForUnit(0.25, 'lt'), true);
+		assert.equal(isValidQuantityForUnit(2, 'pza'), true);
+		assert.equal(isValidQuantityForUnit(2.5, 'pza'), false);
+		assert.equal(isValidQuantityForUnit(1.1, 'caja'), false);
+		assert.equal(isValidQuantityForUnit(0.5, 'paq'), false);
+		assert.equal(isValidQuantityForUnit(NaN, 'kg'), false);
+		assert.equal(isValidQuantityForUnit(Infinity, 'lt'), false);
+	});
+
+	test('vistas y APIs usan helpers de validación de unidad', () => {
+		assert.match(readSrc('src/pages/api/products.ts'), /isValidQuantityForUnit/);
+		assert.match(readSrc('src/pages/api/products.ts'), /allowsDecimalQuantity/);
+		assert.match(readSrc('src/pages/api/inventory.ts'), /isValidQuantityForUnit/);
+		assert.match(readSrc('src/pages/productos.astro'), /getQuantityStep/);
+		assert.match(readSrc('src/pages/inventario.astro'), /getQuantityStep/);
+		assert.match(readSrc('src/pages/pos.astro'), /getQuantityStep/);
+		assert.equal(readSrc('src/pages/pos.astro').includes("unit === 'pza' ? '1' : '0.001'"), false);
+	});
+
+	test('mensajes de error no exponen rutas internas ni nombres de infraestructura', () => {
+		const productsApi = readSrc('src/pages/api/products.ts');
+		const usersApi = readSrc('src/pages/api/admin/users.ts');
+		const authLib = readSrc('src/lib/auth.ts');
+
+		assert.equal(/error:\s*['"`][^'"`]*\/api\/inventory/.test(productsApi), false);
+		assert.equal(/error:\s*['"`][^'"`]*SUPABASE_SECRET_KEY/.test(usersApi), false);
+		assert.equal(/error:\s*['"`][^'"`]*Supabase Auth/.test(usersApi), false);
+		assert.equal(authLib.includes('SUPABASE_SECRET_KEY'), false);
+		assert.equal(authLib.includes('en Supabase'), false);
+	});
+});
+
+describe('Auditoría de seguridad, fechas y consistencia de UI', () => {
+	test('middleware incluye /api/auth/login en CSRF_PROTECTED_PREFIXES', () => {
+		const code = readSrc('src/middleware.ts');
+		assert.match(code, /CSRF_PROTECTED_PREFIXES\s*=\s*\[[\s\S]*'\/api\/auth\/login'/);
+	});
+
+	test('deliveries.ts valida repartidor activo en PATCH y preserva delivered_at', () => {
+		const code = readSrc('src/pages/api/deliveries.ts');
+		assert.match(code, /async function validateActiveDriver/);
+		const calls = code.match(/validateActiveDriver\(/g) ?? [];
+		assert.equal(calls.length >= 2, true);
+		assert.match(code, /status === 'entregado' && current\.status !== 'entregado'/);
+	});
+
+	test('helpers de zona horaria generan fechas y límites ISO con offset', () => {
+		assert.match(getDateStringInTimeZone(new Date('2026-12-28T02:00:00Z'), 'America/Mexico_City'), /^2026-12-27$/);
+		assert.equal(getTimeZoneOffset('2026-12-27', 'America/Mexico_City'), '-06:00');
+		const bounds = getDateRangeBoundsIso('2026-12-27', 'America/Mexico_City');
+		assert.equal(bounds.startIso, '2026-12-27T00:00:00.000-06:00');
+		assert.equal(bounds.endIso, '2026-12-27T23:59:59.999-06:00');
+	});
+
+	test('reports-csv.ts e inventory.ts validan rango invertido y usan getDateRangeBoundsIso', () => {
+		const csv = readSrc('src/pages/api/reports-csv.ts');
+		const inv = readSrc('src/pages/api/inventory.ts');
+		assert.match(csv, /getDateRangeBoundsIso/);
+		assert.match(csv, /from > to/);
+		assert.match(inv, /getDateRangeBoundsIso/);
+		assert.match(inv, /from > to/);
+	});
+
+	test('users.ts invalida caché y registra error si falla rollback de perfil', () => {
+		const code = readSrc('src/pages/api/admin/users.ts');
+		assert.match(code, /rollbackError/);
+		assert.match(code, /invalidateProfileCache\(userId\)/);
+		assert.equal(code.includes('.then(() => {})'), false);
+	});
+
+	test('vistas no mencionan Supabase en errores y reutilizan escapeHtml', () => {
+		const pages = [
+			'src/pages/caja.astro',
+			'src/pages/ventas.astro',
+			'src/pages/entregas.astro',
+			'src/pages/categorias.astro',
+			'src/pages/productos.astro',
+			'src/pages/inventario.astro',
+			'src/pages/pos.astro',
+			'src/pages/admin/usuarios.astro',
+		];
+		for (const file of pages) {
+			const code = readSrc(file);
+			assert.equal(code.includes('desde Supabase'), false, `Texto en ${file}`);
+			assert.equal(code.includes('en Supabase'), false, `Texto en ${file}`);
+		}
+		assert.match(readSrc('src/pages/pos.astro'), /import \{ escapeHtml \} from '\.\.\/lib\/http'/);
+		assert.match(readSrc('src/pages/ventas.astro'), /import \{ escapeHtml as esc \} from '\.\.\/lib\/http'/);
+	});
+});
+
+describe('Nuevas mejoras: seguridad, pagos mixtos, CSV, paginación y RPC repartidores', () => {
+	test('checkRateLimit bloquea al exceder maxAttempts y resetRateLimit limpia', () => {
+		const key = `unit-test-${Date.now()}`;
+		resetRateLimit(key);
+		assert.equal(checkRateLimit(key, 2, 60_000).allowed, true);
+		assert.equal(checkRateLimit(key, 2, 60_000).allowed, true);
+		const blocked = checkRateLimit(key, 2, 60_000);
+		assert.equal(blocked.allowed, false);
+		assert.equal(blocked.retryAfterSeconds >= 1, true);
+		resetRateLimit(key);
+		assert.equal(checkRateLimit(key, 2, 60_000).allowed, true);
+	});
+
+	test('csvEscape protege contra formula injection y buildCsvResponse incluye BOM y cabeceras', async () => {
+		assert.equal(csvEscape('=SUM(A1:A2)'), "'=SUM(A1:A2)");
+		assert.equal(csvEscape('hola, "mundo"'), '"hola, ""mundo"""');
+		const res = buildCsvResponse(['Col A', 'Col B'], [['=1+1', 'ok']], 'test.csv');
+		assert.equal(res.headers.get('Content-Type'), 'text/csv; charset=utf-8');
+		assert.equal(res.headers.get('Cache-Control'), 'no-store');
+		assert.match(res.headers.get('Content-Disposition') ?? '', /filename="test\.csv"/);
+		const bytes = new Uint8Array(await res.arrayBuffer());
+		assert.deepEqual(Array.from(bytes.slice(0, 3)), [0xef, 0xbb, 0xbf]);
+	});
+
+	test('middleware aplica cabeceras de seguridad y protege /perfil y /api/profile', () => {
+		const code = readSrc('src/middleware.ts');
+		assert.match(code, /'\/perfil'/);
+		assert.match(code, /'\/api\/profile'/);
+		assert.match(code, /X-Content-Type-Options/);
+		assert.match(code, /X-Frame-Options/);
+		assert.match(code, /Content-Security-Policy/);
+		assert.match(code, /Referrer-Policy/);
+	});
+
+	test('api/profile/password usa updateUser con current_password y cierra otras sesiones', () => {
+		const code = readSrc('src/pages/api/profile/password.ts');
+		assert.match(code, /current_password/);
+		assert.match(code, /updateUser/);
+		assert.match(code, /signOut\(\s*\{\s*scope:\s*'others'\s*\}\s*\)/);
+	});
+
+	test('sales, caja y reportes soportan sale_payments y unit_cost histórico', () => {
+		assert.match(readSrc('src/pages/api/sales.ts'), /p_payments/);
+		assert.match(readSrc('src/pages/api/sales.ts'), /sale_payments/);
+		assert.match(readSrc('src/pages/api/cash-register.ts'), /sale_payments/);
+		assert.match(readSrc('src/pages/caja.astro'), /sale_payments/);
+		assert.match(readSrc('src/pages/reportes.astro'), /unit_cost/);
+	});
+
+	test('deliveries y entregas usan list_active_drivers sin createSupabaseAdminClient', () => {
+		const api = readSrc('src/pages/api/deliveries.ts');
+		const page = readSrc('src/pages/entregas.astro');
+		assert.equal(api.includes('createSupabaseAdminClient'), false);
+		assert.equal(page.includes('createSupabaseAdminClient'), false);
+		assert.match(api, /rpc\('list_active_drivers'\)/);
+		assert.match(page, /rpc\('list_active_drivers'\)/);
+	});
+
+	test('APIs de catálogo/inventario exponen pagination y CSVs reutilizan lib/csv', () => {
+		assert.match(readSrc('src/pages/api/products.ts'), /pagination:/);
+		assert.match(readSrc('src/pages/api/categories.ts'), /pagination:/);
+		assert.match(readSrc('src/pages/api/inventory.ts'), /pagination:/);
+		assert.match(readSrc('src/pages/api/reports-csv.ts'), /lib\/csv/);
+		assert.match(readSrc('src/pages/api/products-csv.ts'), /lib\/csv/);
+		assert.match(readSrc('src/pages/api/inventory-csv.ts'), /lib\/csv/);
 	});
 });
