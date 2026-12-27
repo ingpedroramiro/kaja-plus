@@ -110,7 +110,7 @@ Cada fase desbloquea la siguiente y se puede ir marcando conforme se completa y 
 **Objetivo:** Permitir cobros rápidos y confiables para el rol `cajero` y `admin`.
 
 ### Base de datos (Supabase)
-- [ ] Tabla `public.sales`:
+- [x] Tabla `public.sales`:
   - `id uuid primary key default gen_random_uuid()`
   - `folio serial unique`
   - `cash_register_id uuid` (se enlaza en Fase 4)
@@ -124,7 +124,7 @@ Cada fase desbloquea la siguiente y se puede ir marcando conforme se completa y 
   - `status text not null default 'completada' check (status in ('completada', 'cancelada'))`
   - `notes text`
   - `created_at timestamptz not null default now()`
-- [ ] Tabla `public.sale_items`:
+- [x] Tabla `public.sale_items`:
   - `id uuid primary key default gen_random_uuid()`
   - `sale_id uuid not null references public.sales(id) on delete cascade`
   - `product_id uuid not null references public.products(id)`
@@ -132,10 +132,10 @@ Cada fase desbloquea la siguiente y se puede ir marcando conforme se completa y 
   - `unit_price numeric(12,2) not null` (snapshot)
   - `quantity numeric(12,3) not null check (quantity > 0)`
   - `line_total numeric(12,2) not null`
-- [ ] Función transaccional para confirmar venta, validar stock, insertar `sales` + `sale_items` y generar los `stock_movements` de tipo `venta`.
+- [x] Función transaccional para confirmar venta, validar stock, insertar `sales` + `sale_items` y generar los `stock_movements` de tipo `venta`.
 
 ### UI y API
-- [ ] `src/pages/pos.astro`:
+- [x] `src/pages/pos.astro`:
   - Búsqueda instantánea y soporte para lector de código de barras (Enter).
   - Carrito editable (cantidad, descuento, eliminar línea).
   - Modal de cobro con cálculo automático de cambio.

@@ -1,13 +1,14 @@
 import { defineMiddleware } from 'astro:middleware';
 import { createSupabaseServerClient } from './lib/supabase';
 
-const PROTECTED_PREFIXES = ['/dashboard', '/admin', '/categorias', '/productos', '/inventario'];
+const PROTECTED_PREFIXES = ['/dashboard', '/admin', '/categorias', '/productos', '/inventario', '/pos'];
 const ADMIN_PREFIXES = ['/admin', '/api/admin'];
 const CSRF_PROTECTED_PREFIXES = [
 	'/api/admin',
 	'/api/categories',
 	'/api/products',
 	'/api/inventory',
+	'/api/sales',
 ];
 const UNSAFE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 

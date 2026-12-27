@@ -34,7 +34,7 @@ const initials = getInitials(displayName);
 interface NavItem {
 	label: string;
 	href: string;
-	section: 'general' | 'catalogo' | 'admin';
+	section: 'general' | 'operacion' | 'catalogo' | 'admin';
 	roles: AppRole[];
 	readOnlyRoles?: AppRole[];
 	icon: string;
@@ -47,6 +47,13 @@ const NAV_ITEMS: NavItem[] = [
 		section: 'general',
 		roles: ['admin', 'cajero', 'almacen', 'repartidor'],
 		icon: 'M3.75 6A2.25 2.25 0 016 3.75h2.25A2.25 2.25 0 0110.5 6v2.25a2.25 2.25 0 01-2.25 2.25H6a2.25 2.25 0 01-2.25-2.25V6zM3.75 15.75A2.25 2.25 0 016 13.5h2.25a2.25 2.25 0 012.25 2.25V18a2.25 2.25 0 01-2.25 2.25H6A2.25 2.25 0 013.75 18v-2.25zM13.5 6a2.25 2.25 0 012.25-2.25H18A2.25 2.25 0 0120.25 6v2.25A2.25 2.25 0 0118 10.5h-2.25a2.25 2.25 0 01-2.25-2.25V6zM13.5 15.75a2.25 2.25 0 012.25-2.25H18a2.25 2.25 0 012.25 2.25V18A2.25 2.25 0 0118 20.25h-2.25A2.25 2.25 0 0113.5 18v-2.25z',
+	},
+	{
+		label: 'Punto de Venta',
+		href: '/pos',
+		section: 'operacion',
+		roles: ['admin', 'cajero'],
+		icon: 'M2.25 3h1.386c.51 0 .955.343 1.087.835l.383 1.437M7.5 14.25a3 3 0 00-3 3h15.75m-12.75-3h11.218c1.121-2.3 2.1-4.684 2.924-7.138a60.114 60.114 0 00-16.536-1.84M7.5 14.25L5.106 5.272M6 20.25a.75.75 0 11-1.5 0 .75.75 0 011.5 0zm12.75 0a.75.75 0 11-1.5 0 .75.75 0 011.5 0z',
 	},
 	{
 		label: 'Categorías',
@@ -83,6 +90,7 @@ const NAV_ITEMS: NavItem[] = [
 
 const visibleItems = NAV_ITEMS.filter((item) => item.roles.includes(role));
 const generalItems = visibleItems.filter((item) => item.section === 'general');
+const operationItems = visibleItems.filter((item) => item.section === 'operacion');
 const catalogItems = visibleItems.filter((item) => item.section === 'catalogo');
 const adminItems = visibleItems.filter((item) => item.section === 'admin');
 
@@ -107,14 +115,14 @@ const getRoleBadgeClass = (r: AppRole) => {
 		<!-- Backdrop móvil -->
 		<div
 			id="sidebar-backdrop"
-			class="fixed inset-0 z-40 hidden bg-slate-900/40 backdrop-blur-[1px] transition-opacity lg:hidden"
+			class="fixed inset-0 z-40 hidden bg-slate-900/40 backdrop-blur-[1px] transition-opacity lg:hidden print:hidden"
 			aria-hidden="true"
 		></div>
 
 		<!-- Sidebar -->
 		<aside
 			id="app-sidebar"
-			class="fixed inset-y-0 left-0 z-50 flex w-64 -translate-x-full flex-col border-r border-slate-200 bg-white transition-transform duration-200 ease-out lg:translate-x-0"
+			class="fixed inset-y-0 left-0 z-50 flex w-64 -translate-x-full flex-col border-r border-slate-200 bg-white transition-transform duration-200 ease-out lg:translate-x-0 print:hidden"
 			aria-label="Navegación principal"
 		>
 			<div class="flex h-16 items-center justify-between border-b border-slate-200 px-5">
@@ -149,6 +157,40 @@ const getRoleBadgeClass = (r: AppRole) => {
 						</p>
 						<ul class="space-y-1">
 							{generalItems.map((item) => (
+								<li>
+									<a
+										href={item.href}
+										class={`flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition ${
+											isActive(item.href)
+												? 'bg-kaja-primary/10 text-kaja-primary'
+												: 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+										}`}
+										aria-current={isActive(item.href) ? 'page' : undefined}
+									>
+										<svg
+											class={`h-5 w-5 shrink-0 ${isActive(item.href) ? 'text-kaja-primary' : 'text-slate-400'}`}
+											fill="none"
+											viewBox="0 0 24 24"
+											stroke="currentColor"
+											stroke-width="1.8"
+										>
+											<path stroke-linecap="round" stroke-linejoin="round" d={item.icon} />
+										</svg>
+										<span class="truncate">{item.label}</span>
+									</a>
+								</li>
+							))}
+						</ul>
+					</div>
+				)}
+
+				{operationItems.length > 0 && (
+					<div>
+						<p class="mb-2 px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+							Operación
+						</p>
+						<ul class="space-y-1">
+							{operationItems.map((item) => (
 								<li>
 									<a
 										href={item.href}
@@ -274,9 +316,9 @@ const getRoleBadgeClass = (r: AppRole) => {
 		</aside>
 
 		<!-- Contenido principal -->
-		<div class="flex min-h-screen flex-col lg:pl-64">
+		<div class="flex min-h-screen flex-col lg:pl-64 print:pl-0">
 			<header
-				class="sticky top-0 z-30 flex h-16 items-center justify-between gap-4 border-b border-slate-200 bg-white/95 px-4 backdrop-blur sm:px-6"
+				class="sticky top-0 z-30 flex h-16 items-center justify-between gap-4 border-b border-slate-200 bg-white/95 px-4 backdrop-blur sm:px-6 print:hidden"
 			>
 				<div class="flex min-w-0 items-center gap-3">
 					<button
@@ -315,7 +357,7 @@ const getRoleBadgeClass = (r: AppRole) => {
 				</div>
 			</header>
 
-			<main class="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 sm:py-8">
+			<main class="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 sm:py-8 print:max-w-none print:p-0">
 				<slot />
 			</main>
 		</div>

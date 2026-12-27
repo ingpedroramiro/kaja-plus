@@ -95,3 +95,17 @@ export const MOVEMENT_TYPE_LABELS: Record<MovementType, string> = {
 export function isManualMovementType(value: string): value is ManualMovementType {
 	return (MANUAL_MOVEMENT_TYPES as readonly string[]).includes(value);
 }
+
+export const PAYMENT_METHODS = ['efectivo', 'tarjeta', 'transferencia', 'mixto'] as const;
+export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
+
+export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
+	efectivo: 'Efectivo',
+	tarjeta: 'Tarjeta',
+	transferencia: 'Transferencia',
+	mixto: 'Mixto',
+};
+
+export function isPaymentMethod(value: string): value is PaymentMethod {
+	return (PAYMENT_METHODS as readonly string[]).includes(value);
+}

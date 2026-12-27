@@ -23,6 +23,10 @@ export function canViewInventory(role?: string | null): boolean {
 	return role === 'admin' || role === 'almacen' || role === 'cajero';
 }
 
+export function canUsePos(role?: string | null): boolean {
+	return role === 'admin' || role === 'cajero';
+}
+
 export const LOGIN_ERROR_MESSAGES = {
 	missing_fields: 'Ingresa tu usuario o correo electrónico y contraseña.',
 	invalid_credentials: 'Usuario, correo o contraseña incorrectos.',
