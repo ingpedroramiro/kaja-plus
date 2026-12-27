@@ -1,6 +1,7 @@
 ---
 import AppLayout from '../../layouts/AppLayout.astro';
 import { getRoleLabel, USER_ROLES } from '../../lib/auth';
+import { formatDate, getInitials, getRoleBadgeClass } from '../../lib/format';
 
 const currentUser = Astro.locals.user;
 const currentProfile = Astro.locals.profile;
@@ -20,35 +21,6 @@ const adminCount = userList.filter((u) => u.role === 'admin').length;
 const activeCount = userList.filter((u) => u.is_active !== false).length;
 const inactiveCount = totalUsers - activeCount;
 const operationalCount = totalUsers - adminCount;
-
-const formatDate = (iso?: string) => {
-	if (!iso) return 'N/D';
-	return new Intl.DateTimeFormat('es-MX', {
-		dateStyle: 'medium',
-	}).format(new Date(iso));
-};
-
-const getInitials = (name?: string | null, email?: string | null) => {
-	const source = (name || email || 'U').trim();
-	const parts = source.split(/\s+/).filter(Boolean);
-	if (parts.length >= 2) {
-		return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
-	}
-	return source.slice(0, 2).toUpperCase();
-};
-
-const getRoleBadgeClass = (role?: string | null) => {
-	switch (role) {
-		case 'admin':
-			return 'bg-kaja-primary/10 text-kaja-primary border-kaja-primary/20';
-		case 'almacen':
-			return 'bg-emerald-50 text-emerald-700 border-emerald-200';
-		case 'repartidor':
-			return 'bg-sky-50 text-sky-700 border-sky-200';
-		default:
-			return 'bg-amber-50 text-amber-800 border-amber-200';
-	}
-};
 ---
 
 <AppLayout title="Kaja+ | Gestión de Usuarios" pageTitle="Usuarios">

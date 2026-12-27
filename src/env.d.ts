@@ -1,7 +1,8 @@
 /// <reference types="astro/client" />
 import type { Session, SupabaseClient, User } from '@supabase/supabase-js';
+import type { AppRole } from './lib/auth';
 
-type UserRole = 'admin' | 'cajero' | 'almacen' | 'repartidor';
+type UserRole = AppRole;
 
 interface UserProfile {
 	id: string;

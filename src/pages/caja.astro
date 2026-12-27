@@ -2,6 +2,7 @@
 import AppLayout from '../layouts/AppLayout.astro';
 import { canUsePos } from '../lib/auth';
 import { formatCurrency } from '../lib/catalog';
+import { formatDateTime } from '../lib/format';
 
 const user = Astro.locals.user;
 const profile = Astro.locals.profile;
@@ -74,14 +75,6 @@ const expectedAmount = activeRegister
 	: 0;
 
 const closedRegisters = registers.filter((r) => r.status === 'cerrada');
-
-const formatDateTime = (iso?: string | null) => {
-	if (!iso) return 'N/D';
-	return new Intl.DateTimeFormat('es-MX', {
-		dateStyle: 'short',
-		timeStyle: 'short',
-	}).format(new Date(iso));
-};
 ---
 
 <AppLayout title="Kaja+ | Cortes de Caja" pageTitle="Cortes de Caja">

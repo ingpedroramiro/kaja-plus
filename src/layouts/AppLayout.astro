@@ -1,6 +1,7 @@
 ---
 import Layout from './Layout.astro';
 import { getRoleLabel, type AppRole } from '../lib/auth';
+import { getInitials, getRoleBadgeClass } from '../lib/format';
 
 interface Props {
 	title?: string;
@@ -20,14 +21,6 @@ const role = (profile?.role ?? 'cajero') as AppRole;
 const roleLabel = getRoleLabel(role);
 const displayName = profile?.full_name?.trim() || user?.email || 'Usuario';
 const currentPath = Astro.url.pathname;
-
-const getInitials = (name: string) => {
-	const parts = name.trim().split(/\s+/).filter(Boolean);
-	if (parts.length >= 2) {
-		return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
-	}
-	return name.slice(0, 2).toUpperCase();
-};
 
 const initials = getInitials(displayName);
 
@@ -116,26 +109,20 @@ const NAV_ITEMS: NavItem[] = [
 	},
 ];
 
+const NAV_SECTIONS: Array<{ key: NavItem['section']; label: string }> = [
+	{ key: 'general', label: 'General' },
+	{ key: 'operacion', label: 'Operación' },
+	{ key: 'catalogo', label: 'Catálogo' },
+	{ key: 'admin', label: 'Administración' },
+];
+
 const visibleItems = NAV_ITEMS.filter((item) => item.roles.includes(role));
-const generalItems = visibleItems.filter((item) => item.section === 'general');
-const operationItems = visibleItems.filter((item) => item.section === 'operacion');
-const catalogItems = visibleItems.filter((item) => item.section === 'catalogo');
-const adminItems = visibleItems.filter((item) => item.section === 'admin');
+const groupedNavSections = NAV_SECTIONS.map((section) => ({
+	...section,
+	items: visibleItems.filter((item) => item.section === section.key),
+})).filter((section) => section.items.length > 0);
 
 const isActive = (href: string) => currentPath === href || currentPath.startsWith(`${href}/`);
-
-const getRoleBadgeClass = (r: AppRole) => {
-	switch (r) {
-		case 'admin':
-			return 'bg-kaja-primary/10 text-kaja-primary border-kaja-primary/20';
-		case 'almacen':
-			return 'bg-emerald-50 text-emerald-700 border-emerald-200';
-		case 'repartidor':
-			return 'bg-sky-50 text-sky-700 border-sky-200';
-		default:
-			return 'bg-amber-50 text-amber-800 border-amber-200';
-	}
-};
 ---
 
 <Layout title={title} description={description}>
@@ -178,109 +165,59 @@ const getRoleBadgeClass = (r: AppRole) => {
 			</div>
 
 			<nav class="flex-1 space-y-6 overflow-y-auto px-3 py-5">
-				{generalItems.length > 0 && (
+				{groupedNavSections.map((section) => (
 					<div>
 						<p class="mb-2 px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-							General
+							{section.label}
 						</p>
 						<ul class="space-y-1">
-							{generalItems.map((item) => (
-								<li>
-									<a
-										href={item.href}
-										class={`flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition ${
-											isActive(item.href)
-												? 'bg-kaja-primary/10 text-kaja-primary'
-												: 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-										}`}
-										aria-current={isActive(item.href) ? 'page' : undefined}
-									>
-										<svg
-											class={`h-5 w-5 shrink-0 ${isActive(item.href) ? 'text-kaja-primary' : 'text-slate-400'}`}
-											fill="none"
-											viewBox="0 0 24 24"
-											stroke="currentColor"
-											stroke-width="1.8"
-										>
-											<path stroke-linecap="round" stroke-linejoin="round" d={item.icon} />
-										</svg>
-										<span class="truncate">{item.label}</span>
-									</a>
-								</li>
-							))}
-						</ul>
-					</div>
-				)}
-
-				{operationItems.length > 0 && (
-					<div>
-						<p class="mb-2 px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-							Operación
-						</p>
-						<ul class="space-y-1">
-							{operationItems.map((item) => (
-								<li>
-									<a
-										href={item.href}
-										class={`flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition ${
-											isActive(item.href)
-												? 'bg-kaja-primary/10 text-kaja-primary'
-												: 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-										}`}
-										aria-current={isActive(item.href) ? 'page' : undefined}
-									>
-										<svg
-											class={`h-5 w-5 shrink-0 ${isActive(item.href) ? 'text-kaja-primary' : 'text-slate-400'}`}
-											fill="none"
-											viewBox="0 0 24 24"
-											stroke="currentColor"
-											stroke-width="1.8"
-										>
-											<path stroke-linecap="round" stroke-linejoin="round" d={item.icon} />
-										</svg>
-										<span class="truncate">{item.label}</span>
-									</a>
-								</li>
-							))}
-						</ul>
-					</div>
-				)}
-
-				{catalogItems.length > 0 && (
-					<div>
-						<p class="mb-2 px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-							Catálogo
-						</p>
-						<ul class="space-y-1">
-							{catalogItems.map((item) => {
+							{section.items.map((item) => {
 								const isReadOnly = item.readOnlyRoles?.includes(role) ?? false;
+								const hasReadOnlySupport = Boolean(item.readOnlyRoles?.length);
 								return (
 									<li>
 										<a
 											href={item.href}
-											class={`flex items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-sm font-medium transition ${
+											class={`flex items-center ${hasReadOnlySupport ? 'justify-between gap-2' : 'gap-3'} rounded-xl px-3 py-2.5 text-sm font-medium transition ${
 												isActive(item.href)
 													? 'bg-kaja-primary/10 text-kaja-primary'
 													: 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
 											}`}
 											aria-current={isActive(item.href) ? 'page' : undefined}
 										>
-											<span class="flex items-center gap-3 truncate">
-												<svg
-													class={`h-5 w-5 shrink-0 ${isActive(item.href) ? 'text-kaja-primary' : 'text-slate-400'}`}
-													fill="none"
-													viewBox="0 0 24 24"
-													stroke="currentColor"
-													stroke-width="1.8"
-												>
-													<path stroke-linecap="round" stroke-linejoin="round" d={item.icon} />
-												</svg>
-												<span class="truncate">{item.label}</span>
-											</span>
-											{isReadOnly && (
-												<span class="shrink-0 rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500">
-													Ver
-												</span>
+											{hasReadOnlySupport ? (
+												<>
+													<span class="flex items-center gap-3 truncate">
+														<svg
+															class={`h-5 w-5 shrink-0 ${isActive(item.href) ? 'text-kaja-primary' : 'text-slate-400'}`}
+															fill="none"
+															viewBox="0 0 24 24"
+															stroke="currentColor"
+															stroke-width="1.8"
+														>
+															<path stroke-linecap="round" stroke-linejoin="round" d={item.icon} />
+														</svg>
+														<span class="truncate">{item.label}</span>
+													</span>
+													{isReadOnly && (
+														<span class="shrink-0 rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500">
+															Ver
+														</span>
+													)}
+												</>
+											) : (
+												<>
+													<svg
+														class={`h-5 w-5 shrink-0 ${isActive(item.href) ? 'text-kaja-primary' : 'text-slate-400'}`}
+														fill="none"
+														viewBox="0 0 24 24"
+														stroke="currentColor"
+														stroke-width="1.8"
+													>
+														<path stroke-linecap="round" stroke-linejoin="round" d={item.icon} />
+													</svg>
+													<span class="truncate">{item.label}</span>
+												</>
 											)}
 										</a>
 									</li>
@@ -288,41 +225,7 @@ const getRoleBadgeClass = (r: AppRole) => {
 							})}
 						</ul>
 					</div>
-				)}
-
-				{adminItems.length > 0 && (
-					<div>
-						<p class="mb-2 px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-							Administración
-						</p>
-						<ul class="space-y-1">
-							{adminItems.map((item) => (
-								<li>
-									<a
-										href={item.href}
-										class={`flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition ${
-											isActive(item.href)
-												? 'bg-kaja-primary/10 text-kaja-primary'
-												: 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-										}`}
-										aria-current={isActive(item.href) ? 'page' : undefined}
-									>
-										<svg
-											class={`h-5 w-5 shrink-0 ${isActive(item.href) ? 'text-kaja-primary' : 'text-slate-400'}`}
-											fill="none"
-											viewBox="0 0 24 24"
-											stroke="currentColor"
-											stroke-width="1.8"
-										>
-											<path stroke-linecap="round" stroke-linejoin="round" d={item.icon} />
-										</svg>
-										<span class="truncate">{item.label}</span>
-									</a>
-								</li>
-							))}
-						</ul>
-					</div>
-				)}
+				))}
 			</nav>
 
 			<!-- Usuario en pie del sidebar -->

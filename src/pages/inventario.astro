@@ -9,6 +9,7 @@ import {
 	isLowStock,
 	type MovementType,
 } from '../lib/catalog';
+import { formatDateTime } from '../lib/format';
 
 const user = Astro.locals.user;
 const profile = Astro.locals.profile;
@@ -74,14 +75,6 @@ const movements = (movementsRes.data ?? []) as unknown as MovementRow[];
 const activeProducts = products.filter((p) => p.is_active);
 const lowStockCount = activeProducts.filter((p) => isLowStock(p)).length;
 const totalUnits = activeProducts.reduce((sum, p) => sum + Number(p.stock ?? 0), 0);
-
-const formatDateTime = (iso?: string) => {
-	if (!iso) return 'N/D';
-	return new Intl.DateTimeFormat('es-MX', {
-		dateStyle: 'short',
-		timeStyle: 'short',
-	}).format(new Date(iso));
-};
 
 const getMovementBadgeClass = (type: MovementType) => {
 	switch (type) {
