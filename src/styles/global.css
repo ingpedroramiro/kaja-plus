@@ -1,0 +1,19 @@
+@import "tailwindcss";
+
+@theme {
+	/* Paleta 04 — Azul Cobalto + Ámbar Oro */
+	--color-kaja-primary: #1E3EAA;
+	--color-kaja-primary-dark: #162E80;
+	--color-kaja-primary-light: #2B52CC;
+	--color-kaja-accent: #F49C0D;
+	--color-kaja-accent-dark: #D68400;
+	--color-kaja-surface: #F6F8F8;
+	--color-kaja-white: #FFFFFF;
+}
+
+:root {
+	--color-primary: #1E3EAA;
+	--color-accent: #F49C0D;
+	--color-surface-light: #F6F8F8;
+	--color-text-on-dark: #FFFFFF;
+}

@@ -1,0 +1,7 @@
+---
+if (Astro.locals.user) {
+	return Astro.redirect('/dashboard', 302);
+}
+
+return Astro.redirect('/login', 302);
+---
