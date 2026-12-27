@@ -11,8 +11,9 @@ const PROTECTED_PREFIXES = [
 	'/caja',
 	'/ventas',
 	'/entregas',
+	'/reportes',
 ];
-const ADMIN_PREFIXES = ['/admin', '/api/admin'];
+const ADMIN_PREFIXES = ['/admin', '/api/admin', '/reportes', '/api/reports-csv'];
 const CSRF_PROTECTED_PREFIXES = [
 	'/api/admin',
 	'/api/categories',

@@ -194,8 +194,8 @@ Cada fase desbloquea la siguiente y se puede ir marcando conforme se completa y 
 
 ## Fase 6 — Dashboard Real y Reportes
 
-- [ ] Conectar `/dashboard` a KPIs reales según rol (ventas del día, ticket promedio, productos con stock bajo, entregas pendientes).
-- [ ] Página `/reportes` (solo `admin`): ventas por periodo, productos más vendidos, márgenes básicos y exportación CSV.
+- [x] Conectar `/dashboard` a KPIs reales según rol (ventas del día, ticket promedio, productos con stock bajo, entregas pendientes).
+- [x] Página `/reportes` (solo `admin`): ventas por periodo, productos más vendidos, márgenes básicos y exportación CSV.
 
 ---
 
