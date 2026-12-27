@@ -1,0 +1,870 @@
+---
+import Layout from '../../layouts/Layout.astro';
+import { getRoleLabel, USER_ROLES } from '../../lib/auth';
+
+const currentUser = Astro.locals.user;
+const currentProfile = Astro.locals.profile;
+
+if (!currentUser || currentProfile?.role !== 'admin') {
+	return Astro.redirect('/dashboard', 302);
+}
+
+const { data: users, error } = await Astro.locals.supabase
+	.from('profiles')
+	.select('id, email, full_name, username, role, is_active, created_at, updated_at')
+	.order('created_at', { ascending: true });
+
+const userList = users ?? [];
+const totalUsers = userList.length;
+const adminCount = userList.filter((u) => u.role === 'admin').length;
+const activeCount = userList.filter((u) => u.is_active !== false).length;
+const inactiveCount = totalUsers - activeCount;
+const operationalCount = totalUsers - adminCount;
+
+const formatDate = (iso?: string) => {
+	if (!iso) return 'N/D';
+	return new Intl.DateTimeFormat('es-MX', {
+		dateStyle: 'medium',
+	}).format(new Date(iso));
+};
+
+const getInitials = (name?: string | null, email?: string | null) => {
+	const source = (name || email || 'U').trim();
+	const parts = source.split(/\s+/).filter(Boolean);
+	if (parts.length >= 2) {
+		return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+	}
+	return source.slice(0, 2).toUpperCase();
+};
+
+const getRoleBadgeClass = (role?: string | null) => {
+	switch (role) {
+		case 'admin':
+			return 'bg-kaja-primary/10 text-kaja-primary border-kaja-primary/20';
+		case 'almacen':
+			return 'bg-emerald-50 text-emerald-700 border-emerald-200';
+		case 'repartidor':
+			return 'bg-sky-50 text-sky-700 border-sky-200';
+		default:
+			return 'bg-amber-50 text-amber-800 border-amber-200';
+	}
+};
+---
+
+<Layout title="Kaja+ | Gestión de Usuarios">
+	<div class="min-h-screen bg-kaja-surface">
+		<header class="border-b border-slate-200 bg-white">
+			<div class="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6">
+				<div class="flex items-center gap-6">
+					<a href="/dashboard" class="flex items-center gap-3">
+						<img
+							src="/logos/paleta-04-azul-cobalto-ambar-oro/monograma-tema-claro.png"
+							alt="Kaja+"
+							class="h-8 w-8 object-contain"
+						/>
+						<span class="text-lg font-bold tracking-tight text-kaja-primary">
+							Kaja<span class="text-kaja-accent">+</span>
+						</span>
+					</a>
+
+					<nav class="hidden items-center gap-1 text-sm sm:flex">
+						<a
+							href="/dashboard"
+							class="rounded-lg px-3 py-1.5 font-medium text-slate-600 transition hover:bg-slate-100 hover:text-slate-900"
+						>
+							Panel
+						</a>
+						<a
+							href="/admin/usuarios"
+							class="rounded-lg bg-kaja-primary/10 px-3 py-1.5 font-semibold text-kaja-primary"
+						>
+							Usuarios
+						</a>
+					</nav>
+				</div>
+
+				<div class="flex items-center gap-3">
+					<span
+						class="hidden rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold text-amber-800 sm:inline-flex"
+					>
+						Administrador
+					</span>
+					<form method="POST" action="/api/auth/logout">
+						<button
+							type="submit"
+							class="rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-sm font-medium text-slate-700 transition hover:border-kaja-primary hover:text-kaja-primary"
+						>
+							Cerrar sesión
+						</button>
+					</form>
+				</div>
+			</div>
+		</header>
+
+		<main class="mx-auto max-w-7xl px-4 py-8 sm:px-6 sm:py-10">
+			<!-- Encabezado -->
+			<div class="mb-6 flex flex-wrap items-center justify-between gap-4">
+				<div>
+					<h1 class="text-2xl font-bold tracking-tight text-slate-900">
+						Gestión de usuarios
+					</h1>
+					<p class="mt-1 text-sm text-slate-500">
+						Crea cuentas, asigna roles operativos y controla altas o bajas lógicas desde Kaja+.
+					</p>
+				</div>
+
+				<button
+					type="button"
+					id="open-create-btn"
+					class="inline-flex items-center gap-2 rounded-xl bg-kaja-primary px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-kaja-primary-light focus:outline-none focus:ring-2 focus:ring-kaja-primary/40"
+				>
+					<svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
+						<path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
+					</svg>
+					Nuevo usuario
+				</button>
+			</div>
+
+			<!-- KPIs -->
+			<section class="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+				<div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+					<p class="text-xs font-medium uppercase tracking-wider text-slate-500">Total usuarios</p>
+					<p id="kpi-total" class="mt-2 text-3xl font-bold tracking-tight text-slate-900">
+						{totalUsers}
+					</p>
+				</div>
+				<div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+					<p class="text-xs font-medium uppercase tracking-wider text-slate-500">Administradores</p>
+					<p id="kpi-admins" class="mt-2 text-3xl font-bold tracking-tight text-kaja-primary">
+						{adminCount}
+					</p>
+				</div>
+				<div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+					<p class="text-xs font-medium uppercase tracking-wider text-slate-500">Operativos</p>
+					<p id="kpi-operational" class="mt-2 text-3xl font-bold tracking-tight text-slate-900">
+						{operationalCount}
+					</p>
+					<p class="mt-0.5 text-xs text-slate-400">Cajero · Almacén · Repartidor</p>
+				</div>
+				<div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+					<p class="text-xs font-medium uppercase tracking-wider text-slate-500">Activos</p>
+					<p class="mt-2 flex items-baseline gap-2">
+						<span id="kpi-active" class="text-3xl font-bold tracking-tight text-emerald-700">
+							{activeCount}
+						</span>
+						<span id="kpi-inactive" class="text-xs font-medium text-slate-400">
+							({inactiveCount} inactivos)
+						</span>
+					</p>
+				</div>
+			</section>
+
+			<!-- Barra de búsqueda y filtros -->
+			<section
+				class="mb-4 flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm md:flex-row md:items-center md:justify-between"
+			>
+				<div class="relative flex-1 md:max-w-sm">
+					<svg
+						class="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
+						fill="none"
+						viewBox="0 0 24 24"
+						stroke="currentColor"
+						stroke-width="2"
+					>
+						<path
+							stroke-linecap="round"
+							stroke-linejoin="round"
+							d="M21 21l-4.35-4.35m1.85-5.15a7 7 0 11-14 0 7 7 0 0114 0z"
+						/>
+					</svg>
+					<input
+						id="search-input"
+						type="search"
+						placeholder="Buscar por nombre, @usuario o correo..."
+						class="w-full rounded-xl border border-slate-300 bg-slate-50 py-2 pl-10 pr-4 text-sm text-slate-900 placeholder-slate-400 transition focus:border-kaja-primary focus:bg-white focus:outline-none focus:ring-2 focus:ring-kaja-primary/20"
+					/>
+				</div>
+
+				<div class="flex flex-wrap items-center gap-2.5">
+					<select
+						id="filter-role"
+						aria-label="Filtrar por rol"
+						class="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-700 focus:border-kaja-primary focus:outline-none focus:ring-2 focus:ring-kaja-primary/20"
+					>
+						<option value="all">Todos los roles</option>
+						{USER_ROLES.map((role) => (
+							<option value={role}>{getRoleLabel(role)}</option>
+						))}
+					</select>
+
+					<select
+						id="filter-status"
+						aria-label="Filtrar por estado"
+						class="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-700 focus:border-kaja-primary focus:outline-none focus:ring-2 focus:ring-kaja-primary/20"
+					>
+						<option value="all">Todos los estados</option>
+						<option value="active">Activos</option>
+						<option value="inactive">Inactivos</option>
+					</select>
+				</div>
+			</section>
+
+			{error && (
+				<div class="mb-6 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+					No se pudieron cargar los usuarios. Verifica tus permisos en Supabase.
+				</div>
+			)}
+
+			<!-- Tabla de usuarios -->
+			<div class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+				<div class="overflow-x-auto">
+					<table class="min-w-full divide-y divide-slate-200 text-left text-sm">
+						<thead class="bg-slate-50 text-xs font-semibold uppercase tracking-wider text-slate-500">
+							<tr>
+								<th class="px-5 py-3.5">Usuario</th>
+								<th class="px-5 py-3.5">Alias</th>
+								<th class="px-5 py-3.5">Rol</th>
+								<th class="px-5 py-3.5">Estado</th>
+								<th class="px-5 py-3.5">Alta</th>
+								<th class="px-5 py-3.5 text-right">Acciones</th>
+							</tr>
+						</thead>
+						<tbody id="users-tbody" class="divide-y divide-slate-100">
+							{userList.map((u) => {
+								const isSelf = u.id === currentUser.id;
+								const isActive = u.is_active !== false;
+								const displayName = u.full_name?.trim() || 'Sin nombre';
+								return (
+									<tr
+										class:list={[
+											'transition hover:bg-slate-50/80',
+											!isActive && 'bg-slate-50/50 opacity-75',
+										]}
+										data-user-row
+										data-id={u.id}
+										data-email={u.email ?? ''}
+										data-username={u.username ?? ''}
+										data-full-name={u.full_name ?? ''}
+										data-role={u.role}
+										data-active={String(isActive)}
+										data-is-self={String(isSelf)}
+										data-search={`${u.full_name ?? ''} ${u.username ?? ''} ${u.email ?? ''}`.toLowerCase()}
+									>
+										<td class="px-5 py-4">
+											<div class="flex items-center gap-3">
+												<div
+													class:list={[
+														'flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-xs font-bold',
+														isActive
+															? 'bg-kaja-primary/10 text-kaja-primary'
+															: 'bg-slate-200 text-slate-500',
+													]}
+												>
+													{getInitials(u.full_name, u.email)}
+												</div>
+												<div class="min-w-0">
+													<div class="flex items-center gap-2">
+														<span class="truncate font-semibold text-slate-900">
+															{displayName}
+														</span>
+														{isSelf && (
+															<span class="rounded-full bg-kaja-primary/10 px-2 py-0.5 text-[11px] font-semibold text-kaja-primary">
+																Tú
+															</span>
+														)}
+													</div>
+													<div class="truncate text-xs text-slate-500">
+														{u.email ?? 'Sin correo'}
+													</div>
+												</div>
+											</div>
+										</td>
+										<td class="whitespace-nowrap px-5 py-4 font-mono text-xs text-slate-600">
+											{u.username ? `@${u.username}` : <span class="text-slate-400">Sin alias</span>}
+										</td>
+										<td class="whitespace-nowrap px-5 py-4">
+											<span
+												class:list={[
+													'inline-flex rounded-full border px-2.5 py-0.5 text-xs font-semibold',
+													getRoleBadgeClass(u.role),
+												]}
+											>
+												{getRoleLabel(u.role)}
+											</span>
+										</td>
+										<td class="whitespace-nowrap px-5 py-4">
+											<span
+												class:list={[
+													'inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold',
+													isActive
+														? 'bg-emerald-50 text-emerald-700'
+														: 'bg-slate-200/80 text-slate-600',
+												]}
+											>
+												<span
+													class:list={[
+														'h-1.5 w-1.5 rounded-full',
+														isActive ? 'bg-emerald-500' : 'bg-slate-400',
+													]}
+												></span>
+												{isActive ? 'Activo' : 'Inactivo'}
+											</span>
+										</td>
+										<td class="whitespace-nowrap px-5 py-4 text-xs text-slate-500">
+											{formatDate(u.created_at)}
+										</td>
+										<td class="whitespace-nowrap px-5 py-4 text-right">
+											<div class="inline-flex items-center gap-2">
+												<button
+													type="button"
+													data-edit-btn
+													class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:border-kaja-primary hover:text-kaja-primary"
+												>
+													Editar
+												</button>
+												{!isSelf && (
+													<button
+														type="button"
+														data-toggle-active-btn
+														class:list={[
+															'rounded-lg px-3 py-1.5 text-xs font-semibold transition',
+															isActive
+																? 'border border-red-200 bg-red-50 text-red-700 hover:bg-red-100'
+																: 'border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100',
+														]}
+													>
+														{isActive ? 'Desactivar' : 'Reactivar'}
+													</button>
+												)}
+											</div>
+										</td>
+									</tr>
+								);
+							})}
+						</tbody>
+					</table>
+				</div>
+
+				<div
+					id="empty-filter-state"
+					class="hidden px-6 py-10 text-center text-sm text-slate-500"
+				>
+					No se encontraron usuarios con esos filtros.
+				</div>
+			</div>
+		</main>
+	</div>
+
+	<!-- Modal: Nuevo usuario -->
+	<div
+		id="create-modal"
+		class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[1px]"
+		role="dialog"
+		aria-modal="true"
+		aria-labelledby="create-modal-title"
+	>
+		<div class="w-full max-w-lg rounded-2xl bg-white p-6 shadow-xl sm:p-7">
+			<div class="mb-5 flex items-center justify-between">
+				<div>
+					<h2 id="create-modal-title" class="text-lg font-bold text-slate-900">
+						Nuevo usuario
+					</h2>
+					<p class="text-xs text-slate-500">
+						La cuenta se crea confirmada y lista para iniciar sesión.
+					</p>
+				</div>
+				<button
+					type="button"
+					data-close-modal="create-modal"
+					class="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-600"
+					aria-label="Cerrar"
+				>
+					<svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+						<path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+					</svg>
+				</button>
+			</div>
+
+			<form id="create-form" class="space-y-4">
+				<div class="grid gap-4 sm:grid-cols-2">
+					<div class="sm:col-span-2">
+						<label class="mb-1 block text-xs font-semibold text-slate-700" for="create-email">
+							Correo electrónico *
+						</label>
+						<input
+							id="create-email"
+							name="email"
+							type="email"
+							required
+							placeholder="empleado@kaja.com"
+							class="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm focus:border-kaja-primary focus:outline-none focus:ring-2 focus:ring-kaja-primary/20"
+						/>
+					</div>
+
+					<div>
+						<label class="mb-1 block text-xs font-semibold text-slate-700" for="create-username">
+							Usuario (alias)
+						</label>
+						<input
+							id="create-username"
+							name="username"
+							type="text"
+							placeholder="cajero1"
+							autocapitalize="none"
+							spellcheck="false"
+							class="w-full rounded-xl border border-slate-300 px-3.5 py-2 font-mono text-sm focus:border-kaja-primary focus:outline-none focus:ring-2 focus:ring-kaja-primary/20"
+						/>
+					</div>
+
+					<div>
+						<label class="mb-1 block text-xs font-semibold text-slate-700" for="create-role">
+							Rol *
+						</label>
+						<select
+							id="create-role"
+							name="role"
+							class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm focus:border-kaja-primary focus:outline-none focus:ring-2 focus:ring-kaja-primary/20"
+						>
+							{USER_ROLES.map((role) => (
+								<option value={role} selected={role === 'cajero'}>
+									{getRoleLabel(role)}
+								</option>
+							))}
+						</select>
+					</div>
+
+					<div class="sm:col-span-2">
+						<label class="mb-1 block text-xs font-semibold text-slate-700" for="create-name">
+							Nombre completo
+						</label>
+						<input
+							id="create-name"
+							name="full_name"
+							type="text"
+							placeholder="Ej. Juan Pérez"
+							class="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm focus:border-kaja-primary focus:outline-none focus:ring-2 focus:ring-kaja-primary/20"
+						/>
+					</div>
+
+					<div class="sm:col-span-2">
+						<label class="mb-1 block text-xs font-semibold text-slate-700" for="create-password">
+							Contraseña temporal *
+						</label>
+						<div class="flex gap-2">
+							<input
+								id="create-password"
+								name="password"
+								type="text"
+								required
+								minlength="6"
+								placeholder="Mínimo 6 caracteres"
+								class="flex-1 rounded-xl border border-slate-300 px-3.5 py-2 font-mono text-sm focus:border-kaja-primary focus:outline-none focus:ring-2 focus:ring-kaja-primary/20"
+							/>
+							<button
+								type="button"
+								data-generate-password="create-password"
+								class="rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-100"
+							>
+								Generar
+							</button>
+						</div>
+					</div>
+				</div>
+
+				<div class="mt-6 flex justify-end gap-2.5 pt-2">
+					<button
+						type="button"
+						data-close-modal="create-modal"
+						class="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+					>
+						Cancelar
+					</button>
+					<button
+						type="submit"
+						id="create-submit-btn"
+						class="rounded-xl bg-kaja-primary px-4 py-2 text-sm font-semibold text-white transition hover:bg-kaja-primary-light disabled:opacity-60"
+					>
+						Crear usuario
+					</button>
+				</div>
+			</form>
+		</div>
+	</div>
+
+	<!-- Modal: Editar usuario -->
+	<div
+		id="edit-modal"
+		class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[1px]"
+		role="dialog"
+		aria-modal="true"
+		aria-labelledby="edit-modal-title"
+	>
+		<div class="w-full max-w-lg rounded-2xl bg-white p-6 shadow-xl sm:p-7">
+			<div class="mb-5 flex items-center justify-between">
+				<div>
+					<h2 id="edit-modal-title" class="text-lg font-bold text-slate-900">
+						Editar usuario
+					</h2>
+					<p id="edit-email-label" class="text-xs text-slate-500"></p>
+				</div>
+				<button
+					type="button"
+					data-close-modal="edit-modal"
+					class="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-600"
+					aria-label="Cerrar"
+				>
+					<svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+						<path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+					</svg>
+				</button>
+			</div>
+
+			<form id="edit-form" class="space-y-4">
+				<input type="hidden" id="edit-id" />
+
+				<div class="grid gap-4 sm:grid-cols-2">
+					<div>
+						<label class="mb-1 block text-xs font-semibold text-slate-700" for="edit-username">
+							Usuario (alias)
+						</label>
+						<input
+							id="edit-username"
+							type="text"
+							placeholder="cajero1"
+							autocapitalize="none"
+							spellcheck="false"
+							class="w-full rounded-xl border border-slate-300 px-3.5 py-2 font-mono text-sm focus:border-kaja-primary focus:outline-none focus:ring-2 focus:ring-kaja-primary/20"
+						/>
+					</div>
+
+					<div>
+						<label class="mb-1 block text-xs font-semibold text-slate-700" for="edit-role">
+							Rol
+						</label>
+						<select
+							id="edit-role"
+							class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm focus:border-kaja-primary focus:outline-none focus:ring-2 focus:ring-kaja-primary/20 disabled:cursor-not-allowed disabled:bg-slate-100"
+						>
+							{USER_ROLES.map((role) => (
+								<option value={role}>{getRoleLabel(role)}</option>
+							))}
+						</select>
+					</div>
+
+					<div class="sm:col-span-2">
+						<label class="mb-1 block text-xs font-semibold text-slate-700" for="edit-name">
+							Nombre completo
+						</label>
+						<input
+							id="edit-name"
+							type="text"
+							class="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm focus:border-kaja-primary focus:outline-none focus:ring-2 focus:ring-kaja-primary/20"
+						/>
+					</div>
+
+					<div class="sm:col-span-2">
+						<label class="mb-1 block text-xs font-semibold text-slate-700" for="edit-password">
+							Restablecer contraseña (opcional)
+						</label>
+						<div class="flex gap-2">
+							<input
+								id="edit-password"
+								type="text"
+								minlength="6"
+								placeholder="Dejar vacío para no cambiarla"
+								class="flex-1 rounded-xl border border-slate-300 px-3.5 py-2 font-mono text-sm focus:border-kaja-primary focus:outline-none focus:ring-2 focus:ring-kaja-primary/20"
+							/>
+							<button
+								type="button"
+								data-generate-password="edit-password"
+								class="rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-100"
+							>
+								Generar
+							</button>
+						</div>
+					</div>
+				</div>
+
+				<div class="mt-6 flex justify-end gap-2.5 pt-2">
+					<button
+						type="button"
+						data-close-modal="edit-modal"
+						class="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+					>
+						Cancelar
+					</button>
+					<button
+						type="submit"
+						id="edit-submit-btn"
+						class="rounded-xl bg-kaja-primary px-4 py-2 text-sm font-semibold text-white transition hover:bg-kaja-primary-light disabled:opacity-60"
+					>
+						Guardar cambios
+					</button>
+				</div>
+			</form>
+		</div>
+	</div>
+
+	<!-- Toast -->
+	<div
+		id="toast"
+		role="status"
+		class="pointer-events-none fixed bottom-5 right-5 z-[60] hidden rounded-xl px-4 py-3 text-sm font-medium shadow-lg"
+	></div>
+
+	<script>
+		let toastTimer: ReturnType<typeof setTimeout> | null = null;
+		const toast = document.getElementById('toast');
+
+		function showToast(message: string, isError = false) {
+			if (!toast) return;
+			if (toastTimer) clearTimeout(toastTimer);
+			toast.textContent = message;
+			toast.className = isError
+				? 'fixed bottom-5 right-5 z-[60] rounded-xl border border-red-200 bg-red-600 px-4 py-3 text-sm font-medium text-white shadow-lg'
+				: 'fixed bottom-5 right-5 z-[60] rounded-xl border border-emerald-200 bg-emerald-600 px-4 py-3 text-sm font-medium text-white shadow-lg';
+			toastTimer = setTimeout(() => {
+				toast.classList.add('hidden');
+			}, 3800);
+		}
+
+		function openModal(id: string) {
+			const el = document.getElementById(id);
+			if (!el) return;
+			el.classList.remove('hidden');
+			el.classList.add('flex');
+		}
+
+		function closeModal(id: string) {
+			const el = document.getElementById(id);
+			if (!el) return;
+			el.classList.add('hidden');
+			el.classList.remove('flex');
+		}
+
+		function generatePassword(length = 10) {
+			const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$';
+			let result = '';
+			const values = new Uint32Array(length);
+			crypto.getRandomValues(values);
+			for (let i = 0; i < length; i++) {
+				result += chars[values[i] % chars.length];
+			}
+			return result;
+		}
+
+		// Cerrar modales
+		document.querySelectorAll<HTMLButtonElement>('[data-close-modal]').forEach((btn) => {
+			btn.addEventListener('click', () => {
+				if (btn.dataset.closeModal) closeModal(btn.dataset.closeModal);
+			});
+		});
+
+		['create-modal', 'edit-modal'].forEach((id) => {
+			const modal = document.getElementById(id);
+			modal?.addEventListener('click', (e) => {
+				if (e.target === modal) closeModal(id);
+			});
+		});
+
+		// Generar contraseñas
+		document.querySelectorAll<HTMLButtonElement>('[data-generate-password]').forEach((btn) => {
+			btn.addEventListener('click', () => {
+				const targetId = btn.dataset.generatePassword;
+				if (!targetId) return;
+				const input = document.getElementById(targetId) as HTMLInputElement | null;
+				if (input) input.value = generatePassword(10);
+			});
+		});
+
+		// Filtros en vivo
+		const searchInput = document.getElementById('search-input') as HTMLInputElement | null;
+		const filterRole = document.getElementById('filter-role') as HTMLSelectElement | null;
+		const filterStatus = document.getElementById('filter-status') as HTMLSelectElement | null;
+		const emptyState = document.getElementById('empty-filter-state');
+
+		function applyFilters() {
+			const query = (searchInput?.value ?? '').trim().toLowerCase();
+			const role = filterRole?.value ?? 'all';
+			const status = filterStatus?.value ?? 'all';
+			const rows = document.querySelectorAll<HTMLTableRowElement>('[data-user-row]');
+			let visibleCount = 0;
+
+			rows.forEach((row) => {
+				const rowSearch = row.dataset.search ?? '';
+				const rowRole = row.dataset.role ?? '';
+				const rowActive = row.dataset.active === 'true';
+
+				const matchQuery = !query || rowSearch.includes(query);
+				const matchRole = role === 'all' || rowRole === role;
+				const matchStatus =
+					status === 'all' ||
+					(status === 'active' && rowActive) ||
+					(status === 'inactive' && !rowActive);
+
+				const visible = matchQuery && matchRole && matchStatus;
+				row.classList.toggle('hidden', !visible);
+				if (visible) visibleCount++;
+			});
+
+			emptyState?.classList.toggle('hidden', visibleCount > 0);
+		}
+
+		searchInput?.addEventListener('input', applyFilters);
+		filterRole?.addEventListener('change', applyFilters);
+		filterStatus?.addEventListener('change', applyFilters);
+
+		// Abrir modal de creación
+		document.getElementById('open-create-btn')?.addEventListener('click', () => {
+			(document.getElementById('create-form') as HTMLFormElement | null)?.reset();
+			openModal('create-modal');
+		});
+
+		// Crear usuario (POST)
+		document.getElementById('create-form')?.addEventListener('submit', async (e) => {
+			e.preventDefault();
+			const submitBtn = document.getElementById('create-submit-btn') as HTMLButtonElement | null;
+			const email = (document.getElementById('create-email') as HTMLInputElement).value.trim();
+			const username = (document.getElementById('create-username') as HTMLInputElement).value.trim();
+			const role = (document.getElementById('create-role') as HTMLSelectElement).value;
+			const fullName = (document.getElementById('create-name') as HTMLInputElement).value.trim();
+			const password = (document.getElementById('create-password') as HTMLInputElement).value;
+
+			if (submitBtn) {
+				submitBtn.disabled = true;
+				submitBtn.textContent = 'Creando...';
+			}
+
+			try {
+				const res = await fetch('/api/admin/users', {
+					method: 'POST',
+					headers: { 'Content-Type': 'application/json' },
+					body: JSON.stringify({ email, username, role, full_name: fullName, password }),
+				});
+				const data = await res.json().catch(() => ({}));
+				if (!res.ok) {
+					showToast(data?.error || 'No se pudo crear el usuario.', true);
+					return;
+				}
+				closeModal('create-modal');
+				showToast(`Usuario ${data.user?.email ?? email} creado. Recargando...`);
+				setTimeout(() => window.location.reload(), 650);
+			} catch {
+				showToast('Error de conexión al crear el usuario.', true);
+			} finally {
+				if (submitBtn) {
+					submitBtn.disabled = false;
+					submitBtn.textContent = 'Crear usuario';
+				}
+			}
+		});
+
+		// Abrir modal de edición
+		document.querySelectorAll<HTMLButtonElement>('[data-edit-btn]').forEach((btn) => {
+			btn.addEventListener('click', () => {
+				const row = btn.closest<HTMLTableRowElement>('[data-user-row]');
+				if (!row) return;
+				(document.getElementById('edit-id') as HTMLInputElement).value = row.dataset.id ?? '';
+				(document.getElementById('edit-email-label') as HTMLElement).textContent =
+					row.dataset.email ?? '';
+				(document.getElementById('edit-username') as HTMLInputElement).value =
+					row.dataset.username ?? '';
+				(document.getElementById('edit-name') as HTMLInputElement).value =
+					row.dataset.fullName ?? '';
+				const roleSelect = document.getElementById('edit-role') as HTMLSelectElement;
+				roleSelect.value = row.dataset.role ?? 'cajero';
+				roleSelect.disabled = row.dataset.isSelf === 'true';
+				(document.getElementById('edit-password') as HTMLInputElement).value = '';
+				openModal('edit-modal');
+			});
+		});
+
+		// Guardar edición (PATCH)
+		document.getElementById('edit-form')?.addEventListener('submit', async (e) => {
+			e.preventDefault();
+			const submitBtn = document.getElementById('edit-submit-btn') as HTMLButtonElement | null;
+			const id = (document.getElementById('edit-id') as HTMLInputElement).value;
+			const username = (document.getElementById('edit-username') as HTMLInputElement).value.trim();
+			const fullName = (document.getElementById('edit-name') as HTMLInputElement).value.trim();
+			const roleSelect = document.getElementById('edit-role') as HTMLSelectElement;
+			const newPassword = (document.getElementById('edit-password') as HTMLInputElement).value;
+
+			if (submitBtn) {
+				submitBtn.disabled = true;
+				submitBtn.textContent = 'Guardando...';
+			}
+
+			try {
+				const res = await fetch('/api/admin/users', {
+					method: 'PATCH',
+					headers: { 'Content-Type': 'application/json' },
+					body: JSON.stringify({
+						id,
+						username,
+						full_name: fullName,
+						role: roleSelect.disabled ? undefined : roleSelect.value,
+						...(newPassword ? { new_password: newPassword } : {}),
+					}),
+				});
+				const data = await res.json().catch(() => ({}));
+				if (!res.ok) {
+					showToast(data?.error || 'No se pudo actualizar el usuario.', true);
+					return;
+				}
+				closeModal('edit-modal');
+				showToast(`Cambios guardados para ${data.user?.email ?? 'el usuario'}. Recargando...`);
+				setTimeout(() => window.location.reload(), 650);
+			} catch {
+				showToast('Error de conexión al guardar cambios.', true);
+			} finally {
+				if (submitBtn) {
+					submitBtn.disabled = false;
+					submitBtn.textContent = 'Guardar cambios';
+				}
+			}
+		});
+
+		// Baja lógica / Reactivación (PATCH)
+		document.querySelectorAll<HTMLButtonElement>('[data-toggle-active-btn]').forEach((btn) => {
+			btn.addEventListener('click', async () => {
+				const row = btn.closest<HTMLTableRowElement>('[data-user-row]');
+				if (!row) return;
+				const id = row.dataset.id;
+				const email = row.dataset.email ?? 'el usuario';
+				const currentlyActive = row.dataset.active === 'true';
+				const nextActive = !currentlyActive;
+
+				const confirmed = window.confirm(
+					nextActive
+						? `¿Reactivar la cuenta de ${email}?`
+						: `¿Desactivar (baja lógica) la cuenta de ${email}? No podrá iniciar sesión hasta que la reactives.`
+				);
+				if (!confirmed) return;
+
+				btn.disabled = true;
+				try {
+					const res = await fetch('/api/admin/users', {
+						method: 'PATCH',
+						headers: { 'Content-Type': 'application/json' },
+						body: JSON.stringify({ id, is_active: nextActive }),
+					});
+					const data = await res.json().catch(() => ({}));
+					if (!res.ok) {
+						showToast(data?.error || 'No se pudo cambiar el estado.', true);
+						btn.disabled = false;
+						return;
+					}
+					showToast(
+						nextActive
+							? `Cuenta reactivada: ${email}.`
+							: `Cuenta desactivada: ${email}.`
+					);
+					setTimeout(() => window.location.reload(), 650);
+				} catch {
+					showToast('Error de conexión al actualizar estado.', true);
+					btn.disabled = false;
+				}
+			});
+		});
+	</script>
+</Layout>
