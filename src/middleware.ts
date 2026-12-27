@@ -1,5 +1,12 @@
 import { defineMiddleware } from 'astro:middleware';
+import {
+	getCachedProfile,
+	invalidateProfileCache,
+	setCachedProfile,
+} from './lib/profile-cache';
 import { createSupabaseServerClient } from './lib/supabase';
+
+const STATIC_PREFIXES = ['/_astro/', '/logos/', '/favicon.'];
 
 const PROTECTED_PREFIXES = [
 	'/dashboard',
@@ -46,6 +53,11 @@ export const onRequest = defineMiddleware(
 	async ({ request, cookies, locals, url, redirect }, next) => {
 		const normalizedPath = url.pathname.replace(/\/+/g, '/');
 
+		// Omitir trabajo de auth/Supabase para recursos estáticos.
+		if (STATIC_PREFIXES.some((prefix) => normalizedPath.startsWith(prefix))) {
+			return next();
+		}
+
 		// Defensa CSRF adicional para mutaciones JSON (security.checkOrigin de Astro no las cubre).
 		const needsCsrfCheck = CSRF_PROTECTED_PREFIXES.some((prefix) =>
 			matchesPrefix(normalizedPath, prefix)
@@ -88,13 +100,24 @@ export const onRequest = defineMiddleware(
 			if (!userError && user) {
 				locals.user = user;
 
-				const { data: profile } = await supabase
-					.from('profiles')
-					.select('id, email, full_name, username, role, is_active, created_at, updated_at')
-					.eq('id', user.id)
-					.maybeSingle();
+				let profile = getCachedProfile(user.id);
+				if (!profile) {
+					const { data: fetchedProfile } = await supabase
+						.from('profiles')
+						.select('id, email, full_name, username, role, is_active, created_at, updated_at')
+						.eq('id', user.id)
+						.maybeSingle();
+
+					if (fetchedProfile) {
+						profile = fetchedProfile;
+						if (profile.is_active !== false) {
+							setCachedProfile(user.id, profile);
+						}
+					}
+				}
 
 				if (profile && profile.is_active === false) {
+					invalidateProfileCache(user.id);
 					await supabase.auth.signOut();
 					if (normalizedPath.startsWith('/api/')) {
 						return new Response(

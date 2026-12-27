@@ -20,6 +20,11 @@ import {
 	getInitials,
 	getRoleBadgeClass,
 } from '../src/lib/format.ts';
+import {
+	getCachedProfile,
+	invalidateProfileCache,
+	setCachedProfile,
+} from '../src/lib/profile-cache.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const readSrc = (rel) => readFileSync(resolve(ROOT, rel), 'utf8');
@@ -201,5 +206,30 @@ describe('Verificaciones estáticas de regresión de seguridad y SOLID', () => {
 			const code = readSrc(file);
 			assert.equal(code.includes('function json('), false, `Duplicado en ${file}`);
 		}
+	});
+});
+
+describe('Caché de perfil y prefetch de rendimiento', () => {
+	test('profile-cache almacena, lee e invalida por userId', () => {
+		const sample = {
+			id: 'u-cache-test',
+			email: 'test@kaja.com',
+			full_name: 'Test User',
+			username: 'testuser',
+			role: 'cajero',
+			is_active: true,
+			created_at: '2026-12-27T00:00:00Z',
+			updated_at: '2026-12-27T00:00:00Z',
+		};
+		assert.equal(getCachedProfile(sample.id), null);
+		setCachedProfile(sample.id, sample);
+		assert.deepEqual(getCachedProfile(sample.id), sample);
+		invalidateProfileCache(sample.id);
+		assert.equal(getCachedProfile(sample.id), null);
+	});
+
+	test('astro.config.mjs y AppLayout.astro habilitan prefetch hover', () => {
+		assert.match(readSrc('astro.config.mjs'), /prefetch:\s*\{[\s\S]*defaultStrategy:\s*'hover'/);
+		assert.match(readSrc('src/layouts/AppLayout.astro'), /data-astro-prefetch="hover"/);
 	});
 });

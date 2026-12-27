@@ -12,6 +12,9 @@ export default defineConfig({
   security: {
     checkOrigin: true,
   },
+  prefetch: {
+    defaultStrategy: 'hover',
+  },
   vite: {
     plugins: [tailwindcss()],
   },

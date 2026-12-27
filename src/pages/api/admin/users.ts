@@ -2,6 +2,7 @@ import type { APIRoute } from 'astro';
 import { USER_ROLES, USERNAME_REGEX } from '../../../lib/auth';
 import { createSupabaseAdminClient } from '../../../lib/supabase';
 import { json, mapPgErrorStatus, requireAdmin } from '../../../lib/http';
+import { invalidateProfileCache } from '../../../lib/profile-cache';
 
 const ALLOWED_ROLES = new Set<string>(USER_ROLES);
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -256,6 +257,8 @@ export const PATCH: APIRoute = async ({ request, locals }) => {
 			);
 		}
 	}
+
+	invalidateProfileCache(userId);
 
 	if (updatedProfile) {
 		return json({ ok: true, user: updatedProfile }, 200);

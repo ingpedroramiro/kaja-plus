@@ -141,10 +141,13 @@ const isActive = (href: string) => currentPath === href || currentPath.startsWit
 			aria-label="Navegación principal"
 		>
 			<div class="flex h-16 items-center justify-between border-b border-slate-200 px-5">
-				<a href="/dashboard" class="flex items-center gap-2.5">
+				<a href="/dashboard" data-astro-prefetch="hover" class="flex items-center gap-2.5">
 					<img
 						src="/logos/paleta-04-azul-cobalto-ambar-oro/monograma-tema-claro.png"
 						alt="Kaja+"
+						width="32"
+						height="32"
+						decoding="async"
 						class="h-8 w-8 object-contain"
 					/>
 					<span class="text-xl font-bold tracking-tight text-kaja-primary">
@@ -178,6 +181,7 @@ const isActive = (href: string) => currentPath === href || currentPath.startsWit
 									<li>
 										<a
 											href={item.href}
+											data-astro-prefetch="hover"
 											class={`flex items-center ${hasReadOnlySupport ? 'justify-between gap-2' : 'gap-3'} rounded-xl px-3 py-2.5 text-sm font-medium transition ${
 												isActive(item.href)
 													? 'bg-kaja-primary/10 text-kaja-primary'
