@@ -1,8 +1,9 @@
 import { defineMiddleware } from 'astro:middleware';
 import { createSupabaseServerClient } from './lib/supabase';
 
-const PROTECTED_PREFIXES = ['/dashboard', '/admin'];
+const PROTECTED_PREFIXES = ['/dashboard', '/admin', '/categorias', '/productos'];
 const ADMIN_PREFIXES = ['/admin', '/api/admin'];
+const CSRF_PROTECTED_PREFIXES = ['/api/admin', '/api/categories', '/api/products'];
 const UNSAFE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
 function isCrossOriginRequest(request: Request, expectedOrigin: string): boolean {
@@ -20,8 +21,11 @@ function isCrossOriginRequest(request: Request, expectedOrigin: string): boolean
 export const onRequest = defineMiddleware(
 	async ({ request, cookies, locals, url, redirect }, next) => {
 		// Defensa CSRF adicional para mutaciones JSON (security.checkOrigin de Astro no las cubre).
+		const needsCsrfCheck = CSRF_PROTECTED_PREFIXES.some(
+			(prefix) => url.pathname === prefix || url.pathname.startsWith(`${prefix}/`)
+		);
 		if (
-			url.pathname.startsWith('/api/admin') &&
+			needsCsrfCheck &&
 			UNSAFE_METHODS.has(request.method) &&
 			isCrossOriginRequest(request, url.origin)
 		) {

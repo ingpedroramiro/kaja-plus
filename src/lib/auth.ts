@@ -15,6 +15,10 @@ export function getRoleLabel(role?: string | null): string {
 	return ROLE_LABELS[role as AppRole] ?? role;
 }
 
+export function canManageCatalog(role?: string | null): boolean {
+	return role === 'admin' || role === 'almacen';
+}
+
 export const LOGIN_ERROR_MESSAGES = {
 	missing_fields: 'Ingresa tu usuario o correo electrónico y contraseña.',
 	invalid_credentials: 'Usuario, correo o contraseña incorrectos.',

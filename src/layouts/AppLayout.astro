@@ -1,0 +1,341 @@
+---
+import Layout from './Layout.astro';
+import { getRoleLabel, type AppRole } from '../lib/auth';
+
+interface Props {
+	title?: string;
+	pageTitle?: string;
+	description?: string;
+}
+
+const {
+	title = 'Kaja+ | Punto de Venta e Inventarios',
+	pageTitle,
+	description = 'Sistema de punto de venta e inventarios Kaja+',
+} = Astro.props;
+
+const user = Astro.locals.user;
+const profile = Astro.locals.profile;
+const role = (profile?.role ?? 'cajero') as AppRole;
+const roleLabel = getRoleLabel(role);
+const displayName = profile?.full_name?.trim() || user?.email || 'Usuario';
+const currentPath = Astro.url.pathname;
+
+const getInitials = (name: string) => {
+	const parts = name.trim().split(/\s+/).filter(Boolean);
+	if (parts.length >= 2) {
+		return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+	}
+	return name.slice(0, 2).toUpperCase();
+};
+
+const initials = getInitials(displayName);
+
+interface NavItem {
+	label: string;
+	href: string;
+	section: 'general' | 'catalogo' | 'admin';
+	roles: AppRole[];
+	readOnlyRoles?: AppRole[];
+	icon: string;
+}
+
+const NAV_ITEMS: NavItem[] = [
+	{
+		label: 'Panel principal',
+		href: '/dashboard',
+		section: 'general',
+		roles: ['admin', 'cajero', 'almacen', 'repartidor'],
+		icon: 'M3.75 6A2.25 2.25 0 016 3.75h2.25A2.25 2.25 0 0110.5 6v2.25a2.25 2.25 0 01-2.25 2.25H6a2.25 2.25 0 01-2.25-2.25V6zM3.75 15.75A2.25 2.25 0 016 13.5h2.25a2.25 2.25 0 012.25 2.25V18a2.25 2.25 0 01-2.25 2.25H6A2.25 2.25 0 013.75 18v-2.25zM13.5 6a2.25 2.25 0 012.25-2.25H18A2.25 2.25 0 0120.25 6v2.25A2.25 2.25 0 0118 10.5h-2.25a2.25 2.25 0 01-2.25-2.25V6zM13.5 15.75a2.25 2.25 0 012.25-2.25H18a2.25 2.25 0 012.25 2.25V18A2.25 2.25 0 0118 20.25h-2.25A2.25 2.25 0 0113.5 18v-2.25z',
+	},
+	{
+		label: 'Categorías',
+		href: '/categorias',
+		section: 'catalogo',
+		roles: ['admin', 'cajero', 'almacen', 'repartidor'],
+		readOnlyRoles: ['cajero', 'repartidor'],
+		icon: 'M9.568 3H5.25A2.25 2.25 0 003 5.25v4.318c0 .597.237 1.17.659 1.591l9.581 9.581c.699.699 1.78.872 2.607.33a18.095 18.095 0 005.223-5.223c.542-.827.369-1.908-.33-2.607L11.16 3.66A2.25 2.25 0 009.568 3z M6 6h.008v.008H6V6z',
+	},
+	{
+		label: 'Productos',
+		href: '/productos',
+		section: 'catalogo',
+		roles: ['admin', 'cajero', 'almacen', 'repartidor'],
+		readOnlyRoles: ['cajero', 'repartidor'],
+		icon: 'M20.25 7.5l-.625 10.632a2.25 2.25 0 01-2.247 2.118H6.622a2.25 2.25 0 01-2.247-2.118L3.75 7.5M10 11.25h4M3.375 7.5h17.25c.621 0 1.125-.504 1.125-1.125v-1.5c0-.621-.504-1.125-1.125-1.125H3.375c-.621 0-1.125.504-1.125 1.125v1.5c0 .621.504 1.125 1.125 1.125z',
+	},
+	{
+		label: 'Usuarios',
+		href: '/admin/usuarios',
+		section: 'admin',
+		roles: ['admin'],
+		icon: 'M15 19.128a9.38 9.38 0 002.625.372 9.337 9.337 0 004.121-.952 4.125 4.125 0 00-7.533-2.493M15 19.128v-.003c0-1.113-.285-2.16-.786-3.07M15 19.128v.106A12.318 12.318 0 018.624 21c-2.331 0-4.512-.645-6.374-1.766l-.001-.109a6.375 6.375 0 0111.964-3.07M12 6.375a3.375 3.375 0 11-6.75 0 3.375 3.375 0 016.75 0zm8.25 2.25a2.625 2.625 0 11-5.25 0 2.625 2.625 0 015.25 0z',
+	},
+];
+
+const visibleItems = NAV_ITEMS.filter((item) => item.roles.includes(role));
+const generalItems = visibleItems.filter((item) => item.section === 'general');
+const catalogItems = visibleItems.filter((item) => item.section === 'catalogo');
+const adminItems = visibleItems.filter((item) => item.section === 'admin');
+
+const isActive = (href: string) => currentPath === href || currentPath.startsWith(`${href}/`);
+
+const getRoleBadgeClass = (r: AppRole) => {
+	switch (r) {
+		case 'admin':
+			return 'bg-kaja-primary/10 text-kaja-primary border-kaja-primary/20';
+		case 'almacen':
+			return 'bg-emerald-50 text-emerald-700 border-emerald-200';
+		case 'repartidor':
+			return 'bg-sky-50 text-sky-700 border-sky-200';
+		default:
+			return 'bg-amber-50 text-amber-800 border-amber-200';
+	}
+};
+---
+
+<Layout title={title} description={description}>
+	<div class="min-h-screen bg-kaja-surface">
+		<!-- Backdrop móvil -->
+		<div
+			id="sidebar-backdrop"
+			class="fixed inset-0 z-40 hidden bg-slate-900/40 backdrop-blur-[1px] transition-opacity lg:hidden"
+			aria-hidden="true"
+		></div>
+
+		<!-- Sidebar -->
+		<aside
+			id="app-sidebar"
+			class="fixed inset-y-0 left-0 z-50 flex w-64 -translate-x-full flex-col border-r border-slate-200 bg-white transition-transform duration-200 ease-out lg:translate-x-0"
+			aria-label="Navegación principal"
+		>
+			<div class="flex h-16 items-center justify-between border-b border-slate-200 px-5">
+				<a href="/dashboard" class="flex items-center gap-2.5">
+					<img
+						src="/logos/paleta-04-azul-cobalto-ambar-oro/monograma-tema-claro.png"
+						alt="Kaja+"
+						class="h-8 w-8 object-contain"
+					/>
+					<span class="text-xl font-bold tracking-tight text-kaja-primary">
+						Kaja<span class="text-kaja-accent">+</span>
+					</span>
+				</a>
+
+				<button
+					type="button"
+					id="close-sidebar-btn"
+					class="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 lg:hidden"
+					aria-label="Cerrar menú"
+				>
+					<svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+						<path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+					</svg>
+				</button>
+			</div>
+
+			<nav class="flex-1 space-y-6 overflow-y-auto px-3 py-5">
+				{generalItems.length > 0 && (
+					<div>
+						<p class="mb-2 px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+							General
+						</p>
+						<ul class="space-y-1">
+							{generalItems.map((item) => (
+								<li>
+									<a
+										href={item.href}
+										class={`flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition ${
+											isActive(item.href)
+												? 'bg-kaja-primary/10 text-kaja-primary'
+												: 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+										}`}
+										aria-current={isActive(item.href) ? 'page' : undefined}
+									>
+										<svg
+											class={`h-5 w-5 shrink-0 ${isActive(item.href) ? 'text-kaja-primary' : 'text-slate-400'}`}
+											fill="none"
+											viewBox="0 0 24 24"
+											stroke="currentColor"
+											stroke-width="1.8"
+										>
+											<path stroke-linecap="round" stroke-linejoin="round" d={item.icon} />
+										</svg>
+										<span class="truncate">{item.label}</span>
+									</a>
+								</li>
+							))}
+						</ul>
+					</div>
+				)}
+
+				{catalogItems.length > 0 && (
+					<div>
+						<p class="mb-2 px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+							Catálogo
+						</p>
+						<ul class="space-y-1">
+							{catalogItems.map((item) => {
+								const isReadOnly = item.readOnlyRoles?.includes(role) ?? false;
+								return (
+									<li>
+										<a
+											href={item.href}
+											class={`flex items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-sm font-medium transition ${
+												isActive(item.href)
+													? 'bg-kaja-primary/10 text-kaja-primary'
+													: 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+											}`}
+											aria-current={isActive(item.href) ? 'page' : undefined}
+										>
+											<span class="flex items-center gap-3 truncate">
+												<svg
+													class={`h-5 w-5 shrink-0 ${isActive(item.href) ? 'text-kaja-primary' : 'text-slate-400'}`}
+													fill="none"
+													viewBox="0 0 24 24"
+													stroke="currentColor"
+													stroke-width="1.8"
+												>
+													<path stroke-linecap="round" stroke-linejoin="round" d={item.icon} />
+												</svg>
+												<span class="truncate">{item.label}</span>
+											</span>
+											{isReadOnly && (
+												<span class="shrink-0 rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500">
+													Ver
+												</span>
+											)}
+										</a>
+									</li>
+								);
+							})}
+						</ul>
+					</div>
+				)}
+
+				{adminItems.length > 0 && (
+					<div>
+						<p class="mb-2 px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+							Administración
+						</p>
+						<ul class="space-y-1">
+							{adminItems.map((item) => (
+								<li>
+									<a
+										href={item.href}
+										class={`flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition ${
+											isActive(item.href)
+												? 'bg-kaja-primary/10 text-kaja-primary'
+												: 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+										}`}
+										aria-current={isActive(item.href) ? 'page' : undefined}
+									>
+										<svg
+											class={`h-5 w-5 shrink-0 ${isActive(item.href) ? 'text-kaja-primary' : 'text-slate-400'}`}
+											fill="none"
+											viewBox="0 0 24 24"
+											stroke="currentColor"
+											stroke-width="1.8"
+										>
+											<path stroke-linecap="round" stroke-linejoin="round" d={item.icon} />
+										</svg>
+										<span class="truncate">{item.label}</span>
+									</a>
+								</li>
+							))}
+						</ul>
+					</div>
+				)}
+			</nav>
+
+			<!-- Usuario en pie del sidebar -->
+			<div class="border-t border-slate-200 p-4">
+				<div class="flex items-center gap-3">
+					<div
+						class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-kaja-primary text-xs font-bold text-white"
+					>
+						{initials}
+					</div>
+					<div class="min-w-0 flex-1">
+						<p class="truncate text-sm font-semibold text-slate-900">{displayName}</p>
+						<p class="truncate text-xs text-slate-500">
+							{profile?.username ? `@${profile.username}` : user?.email}
+						</p>
+					</div>
+				</div>
+			</div>
+		</aside>
+
+		<!-- Contenido principal -->
+		<div class="flex min-h-screen flex-col lg:pl-64">
+			<header
+				class="sticky top-0 z-30 flex h-16 items-center justify-between gap-4 border-b border-slate-200 bg-white/95 px-4 backdrop-blur sm:px-6"
+			>
+				<div class="flex min-w-0 items-center gap-3">
+					<button
+						type="button"
+						id="open-sidebar-btn"
+						class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 lg:hidden"
+						aria-label="Abrir menú"
+						aria-controls="app-sidebar"
+						aria-expanded="false"
+					>
+						<svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+							<path stroke-linecap="round" stroke-linejoin="round" d="M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25h16.5" />
+						</svg>
+					</button>
+					{pageTitle && (
+						<span class="truncate text-sm font-semibold text-slate-700 sm:text-base">
+							{pageTitle}
+						</span>
+					)}
+				</div>
+
+				<div class="flex items-center gap-3">
+					<span
+						class={`hidden rounded-full border px-3 py-1 text-xs font-semibold sm:inline-flex ${getRoleBadgeClass(role)}`}
+					>
+						{roleLabel}
+					</span>
+					<form method="POST" action="/api/auth/logout">
+						<button
+							type="submit"
+							class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 transition hover:border-kaja-primary hover:text-kaja-primary"
+						>
+							Cerrar sesión
+						</button>
+					</form>
+				</div>
+			</header>
+
+			<main class="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 sm:py-8">
+				<slot />
+			</main>
+		</div>
+	</div>
+
+	<script>
+		const sidebar = document.getElementById('app-sidebar');
+		const backdrop = document.getElementById('sidebar-backdrop');
+		const openBtn = document.getElementById('open-sidebar-btn');
+		const closeBtn = document.getElementById('close-sidebar-btn');
+
+		function openSidebar() {
+			sidebar?.classList.remove('-translate-x-full');
+			backdrop?.classList.remove('hidden');
+			openBtn?.setAttribute('aria-expanded', 'true');
+		}
+
+		function closeSidebar() {
+			sidebar?.classList.add('-translate-x-full');
+			backdrop?.classList.add('hidden');
+			openBtn?.setAttribute('aria-expanded', 'false');
+		}
+
+		openBtn?.addEventListener('click', openSidebar);
+		closeBtn?.addEventListener('click', closeSidebar);
+		backdrop?.addEventListener('click', closeSidebar);
+		document.addEventListener('keydown', (e) => {
+			if (e.key === 'Escape') closeSidebar();
+		});
+	</script>
+</Layout>
