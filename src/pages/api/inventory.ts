@@ -1,35 +1,16 @@
 import type { APIRoute } from 'astro';
-import { canManageCatalog, canViewInventory } from '../../lib/auth';
 import { isManualMovementType } from '../../lib/catalog';
+import { isValidDateParam, json, mapPgErrorStatus, requireRole } from '../../lib/http';
 
-function json(body: Record<string, unknown>, status = 200) {
-	return new Response(JSON.stringify(body), {
-		status,
-		headers: { 'Content-Type': 'application/json' },
-	});
-}
+const requireInventoryRead = (locals: App.Locals) =>
+	requireRole(locals, ['admin', 'almacen', 'cajero'], 'No tienes acceso al módulo de inventario.');
 
-function requireInventoryRead(locals: App.Locals) {
-	if (!locals.user) {
-		return json({ error: 'No autenticado.' }, 401);
-	}
-	if (!canViewInventory(locals.profile?.role)) {
-		return json({ error: 'No tienes acceso al módulo de inventario.' }, 403);
-	}
-	return null;
-}
-
-function requireInventoryWrite(locals: App.Locals) {
-	const readErr = requireInventoryRead(locals);
-	if (readErr) return readErr;
-	if (!canManageCatalog(locals.profile?.role)) {
-		return json(
-			{ error: 'Solo administrador o almacén pueden registrar movimientos de stock.' },
-			403
-		);
-	}
-	return null;
-}
+const requireInventoryWrite = (locals: App.Locals) =>
+	requireRole(
+		locals,
+		['admin', 'almacen'],
+		'Solo administrador o almacén pueden registrar movimientos de stock.'
+	);
 
 export const GET: APIRoute = async ({ url, locals }) => {
 	const authErr = requireInventoryRead(locals);
@@ -54,6 +35,13 @@ export const GET: APIRoute = async ({ url, locals }) => {
 	if (type) {
 		query = query.eq('type', type);
 	}
+	if (from && !isValidDateParam(from)) {
+		return json({ error: 'Fecha "from" inválida. Usa el formato YYYY-MM-DD.' }, 400);
+	}
+	if (to && !isValidDateParam(to)) {
+		return json({ error: 'Fecha "to" inválida. Usa el formato YYYY-MM-DD.' }, 400);
+	}
+
 	if (from) {
 		query = query.gte('created_at', `${from}T00:00:00`);
 	}
@@ -114,17 +102,12 @@ export const POST: APIRoute = async ({ request, locals }) => {
 	});
 
 	if (error) {
-		const msg = error.message || 'No se pudo registrar el movimiento.';
-		if (error.code === '42501') {
-			return json({ error: msg }, 403);
-		}
-		if (error.code === 'P0002') {
-			return json({ error: msg }, 404);
-		}
-		if (error.code === '22023') {
-			return json({ error: msg }, 400);
-		}
-		return json({ error: 'No se pudo registrar el movimiento de stock.' }, 500);
+		const status = mapPgErrorStatus(error.code);
+		const msg =
+			status === 500
+				? 'No se pudo registrar el movimiento de stock.'
+				: error.message || 'No se pudo registrar el movimiento.';
+		return json({ error: msg }, status);
 	}
 
 	return json({ ok: true, movement: data }, 201);

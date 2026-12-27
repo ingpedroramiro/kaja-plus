@@ -1,30 +1,10 @@
 import type { APIRoute } from 'astro';
-import { canManageCatalog } from '../../lib/auth';
+import { json, requireAuth, requireRole } from '../../lib/http';
 
 const CATEGORY_COLUMNS = 'id, name, description, is_active, created_at, updated_at';
 
-function json(body: Record<string, unknown>, status = 200) {
-	return new Response(JSON.stringify(body), {
-		status,
-		headers: { 'Content-Type': 'application/json' },
-	});
-}
-
-function requireAuth(locals: App.Locals) {
-	if (!locals.user) {
-		return json({ error: 'No autenticado.' }, 401);
-	}
-	return null;
-}
-
-function requireCatalogWrite(locals: App.Locals) {
-	const authError = requireAuth(locals);
-	if (authError) return authError;
-	if (!canManageCatalog(locals.profile?.role)) {
-		return json({ error: 'Solo administrador o almacén pueden modificar categorías.' }, 403);
-	}
-	return null;
-}
+const requireCatalogWrite = (locals: App.Locals) =>
+	requireRole(locals, ['admin', 'almacen'], 'Solo administrador o almacén pueden modificar categorías.');
 
 export const GET: APIRoute = async ({ url, locals }) => {
 	const authError = requireAuth(locals);
@@ -36,7 +16,8 @@ export const GET: APIRoute = async ({ url, locals }) => {
 	let query = locals.supabase
 		.from('categories')
 		.select(CATEGORY_COLUMNS)
-		.order('name', { ascending: true });
+		.order('name', { ascending: true })
+		.limit(500);
 
 	if (activeParam === 'true') {
 		query = query.eq('is_active', true);

@@ -1,24 +1,31 @@
 import type { APIRoute } from 'astro';
+import { json, requireAuth, requireRole } from '../../lib/http';
 
 const ALLOWED_STATUSES = new Set(['pendiente', 'en_camino', 'entregado', 'cancelado']);
+const ALLOWED_TRANSITIONS: Record<string, string[]> = {
+	pendiente: ['en_camino', 'cancelado'],
+	en_camino: ['entregado', 'cancelado'],
+	entregado: [],
+	cancelado: [],
+};
 const COLUMNS =
 	'id, sale_id, customer_name, customer_phone, address, notes, assigned_to, status, delivered_at, created_at, updated_at, driver:assigned_to(id, full_name, username, email), sales(id, folio, total)';
 
-function json(body: Record<string, unknown>, status = 200) {
-	return new Response(JSON.stringify(body), {
-		status,
-		headers: { 'Content-Type': 'application/json' },
-	});
-}
-
 export const GET: APIRoute = async ({ locals }) => {
-	if (!locals.user) return json({ error: 'No autenticado.' }, 401);
+	const authErr = requireAuth(locals);
+	if (authErr) return authErr;
 
-	const { data, error } = await locals.supabase
+	let query = locals.supabase
 		.from('deliveries')
 		.select(COLUMNS)
 		.order('created_at', { ascending: false })
 		.limit(100);
+
+	if (locals.profile?.role === 'repartidor') {
+		query = query.eq('assigned_to', locals.user!.id);
+	}
+
+	const { data, error } = await query;
 
 	if (error) {
 		return json({ error: 'No se pudieron cargar las entregas.' }, 500);
@@ -28,12 +35,12 @@ export const GET: APIRoute = async ({ locals }) => {
 };
 
 export const POST: APIRoute = async ({ request, locals }) => {
-	if (!locals.user) return json({ error: 'No autenticado.' }, 401);
-
-	const role = locals.profile?.role;
-	if (role !== 'admin' && role !== 'cajero' && role !== 'almacen') {
-		return json({ error: 'No tienes permiso para crear entregas.' }, 403);
-	}
+	const authErr = requireRole(
+		locals,
+		['admin', 'cajero', 'almacen'],
+		'No tienes permiso para crear entregas.'
+	);
+	if (authErr) return authErr;
 
 	const body = await request.json().catch(() => null);
 	const customerName = String(body?.customer_name ?? '').trim();
@@ -45,6 +52,30 @@ export const POST: APIRoute = async ({ request, locals }) => {
 
 	if (!customerName) return json({ error: 'El nombre del cliente es obligatorio.' }, 400);
 	if (!address) return json({ error: 'La dirección de entrega es obligatoria.' }, 400);
+
+	if (assignedTo) {
+		const { data: driver } = await locals.supabase
+			.from('profiles')
+			.select('id, role, is_active')
+			.eq('id', assignedTo)
+			.maybeSingle();
+
+		if (!driver || driver.role !== 'repartidor' || driver.is_active !== true) {
+			return json({ error: 'El repartidor seleccionado no es válido o no está activo.' }, 400);
+		}
+	}
+
+	if (saleId) {
+		const { data: sale } = await locals.supabase
+			.from('sales')
+			.select('id, status')
+			.eq('id', saleId)
+			.maybeSingle();
+
+		if (!sale || sale.status !== 'completada') {
+			return json({ error: 'La venta vinculada no existe o no está completada.' }, 400);
+		}
+	}
 
 	const { data, error } = await locals.supabase
 		.from('deliveries')
@@ -70,7 +101,8 @@ export const POST: APIRoute = async ({ request, locals }) => {
 };
 
 export const PATCH: APIRoute = async ({ request, locals }) => {
-	if (!locals.user) return json({ error: 'No autenticado.' }, 401);
+	const authErr = requireAuth(locals);
+	if (authErr) return authErr;
 
 	const role = locals.profile?.role;
 	const body = await request.json().catch(() => null);
@@ -82,16 +114,44 @@ export const PATCH: APIRoute = async ({ request, locals }) => {
 		return json({ error: 'Estado inválido.' }, 400);
 	}
 
+	const { data: current, error: currentErr } = await locals.supabase
+		.from('deliveries')
+		.select('id, status, assigned_to')
+		.eq('id', id)
+		.maybeSingle();
+
+	if (currentErr) {
+		return json({ error: 'No se pudo consultar la entrega.' }, 500);
+	}
+	if (!current) {
+		return json({ error: 'Entrega no encontrada o sin acceso.' }, 404);
+	}
+
 	const updates: Record<string, unknown> = {};
 
 	if (role === 'repartidor') {
+		if (current.assigned_to !== locals.user!.id) {
+			return json({ error: 'No tienes permiso para actualizar esta entrega.' }, 403);
+		}
 		if (status !== 'en_camino' && status !== 'entregado') {
 			return json({ error: 'Solo puedes cambiar el estado a En camino o Entregado.' }, 403);
+		}
+		if (status !== current.status && !ALLOWED_TRANSITIONS[current.status]?.includes(status)) {
+			return json(
+				{ error: `No se puede cambiar una entrega de "${current.status}" a "${status}".` },
+				400
+			);
 		}
 		updates.status = status;
 		if (status === 'entregado') updates.delivered_at = new Date().toISOString();
 	} else if (role === 'admin' || role === 'almacen') {
 		if (status !== undefined) {
+			if (status !== current.status && !ALLOWED_TRANSITIONS[current.status]?.includes(status)) {
+				return json(
+					{ error: `Transición de estado inválida: "${current.status}" → "${status}".` },
+					400
+				);
+			}
 			updates.status = status;
 			updates.delivered_at = status === 'entregado' ? new Date().toISOString() : null;
 		}
@@ -109,12 +169,12 @@ export const PATCH: APIRoute = async ({ request, locals }) => {
 		return json({ error: 'No hay campos para actualizar.' }, 400);
 	}
 
-	const { data, error } = await locals.supabase
-		.from('deliveries')
-		.update(updates)
-		.eq('id', id)
-		.select(COLUMNS)
-		.maybeSingle();
+	let updateQuery = locals.supabase.from('deliveries').update(updates).eq('id', id);
+	if (role === 'repartidor') {
+		updateQuery = updateQuery.eq('assigned_to', locals.user!.id);
+	}
+
+	const { data, error } = await updateQuery.select(COLUMNS).maybeSingle();
 
 	if (error) {
 		if (error.code === '42501') return json({ error: 'Sin permisos para modificar esta entrega.' }, 403);

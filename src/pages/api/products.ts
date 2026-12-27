@@ -1,32 +1,13 @@
 import type { APIRoute } from 'astro';
 import { canManageCatalog } from '../../lib/auth';
 import { isLowStock, isValidUnit } from '../../lib/catalog';
+import { json, requireRole } from '../../lib/http';
 
 const PRODUCT_COLUMNS =
 	'id, category_id, sku, barcode, name, description, unit, cost_price, sale_price, stock, min_stock, is_active, created_at, updated_at, categories(id, name, is_active)';
 
-function json(body: Record<string, unknown>, status = 200) {
-	return new Response(JSON.stringify(body), {
-		status,
-		headers: { 'Content-Type': 'application/json' },
-	});
-}
-
-function requireAuth(locals: App.Locals) {
-	if (!locals.user) {
-		return json({ error: 'No autenticado.' }, 401);
-	}
-	return null;
-}
-
-function requireCatalogWrite(locals: App.Locals) {
-	const authError = requireAuth(locals);
-	if (authError) return authError;
-	if (!canManageCatalog(locals.profile?.role)) {
-		return json({ error: 'Solo administrador o almacén pueden modificar productos.' }, 403);
-	}
-	return null;
-}
+const requireCatalogWrite = (locals: App.Locals) =>
+	requireRole(locals, ['admin', 'almacen'], 'Solo administrador o almacén pueden modificar productos.');
 
 function parseOptionalText(value: unknown, maxLen: number): string | null | undefined {
 	if (value === undefined) return undefined;
@@ -53,7 +34,11 @@ function getDuplicateErrorMessage(details?: string | null, message?: string | nu
 }
 
 export const GET: APIRoute = async ({ url, locals }) => {
-	const authError = requireAuth(locals);
+	const authError = requireRole(
+		locals,
+		['admin', 'almacen', 'cajero'],
+		'No tienes permiso para consultar el catálogo.'
+	);
 	if (authError) return authError;
 
 	const activeParam = url.searchParams.get('active');
@@ -64,7 +49,8 @@ export const GET: APIRoute = async ({ url, locals }) => {
 	let query = locals.supabase
 		.from('products')
 		.select(PRODUCT_COLUMNS)
-		.order('name', { ascending: true });
+		.order('name', { ascending: true })
+		.limit(500);
 
 	if (activeParam === 'true') {
 		query = query.eq('is_active', true);
@@ -253,11 +239,13 @@ export const PATCH: APIRoute = async ({ request, locals }) => {
 	}
 
 	if (body?.stock !== undefined) {
-		const stock = parseNumber(body.stock);
-		if (stock === null) {
-			return json({ error: 'El stock debe ser un número válido.' }, 400);
-		}
-		updates.stock = stock;
+		return json(
+			{
+				error:
+					'El stock no puede editarse directamente. Registra un movimiento en /api/inventory.',
+			},
+			400
+		);
 	}
 
 	if (body?.min_stock !== undefined) {

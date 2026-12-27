@@ -1,27 +1,11 @@
 import type { APIRoute } from 'astro';
 import { USER_ROLES, USERNAME_REGEX } from '../../../lib/auth';
 import { createSupabaseAdminClient } from '../../../lib/supabase';
+import { json, mapPgErrorStatus, requireAdmin } from '../../../lib/http';
 
 const ALLOWED_ROLES = new Set<string>(USER_ROLES);
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PROFILE_COLUMNS = 'id, email, full_name, username, role, is_active, created_at, updated_at';
-
-function json(body: Record<string, unknown>, status = 200) {
-	return new Response(JSON.stringify(body), {
-		status,
-		headers: { 'Content-Type': 'application/json' },
-	});
-}
-
-function requireAdmin(locals: App.Locals) {
-	if (!locals.user) {
-		return json({ error: 'No autenticado.' }, 401);
-	}
-	if (locals.profile?.role !== 'admin') {
-		return json({ error: 'Se requiere rol de administrador.' }, 403);
-	}
-	return null;
-}
 
 export const POST: APIRoute = async ({ request, locals }) => {
 	const authError = requireAdmin(locals);
@@ -183,16 +167,59 @@ export const PATCH: APIRoute = async ({ request, locals }) => {
 		return json({ error: 'No hay campos para actualizar.' }, 400);
 	}
 
-	// Operaciones de Auth Admin (ban por baja lógica o cambio de contraseña)
-	if (isActive !== undefined || newPassword !== undefined) {
-		const adminClient = createSupabaseAdminClient();
-		if (!adminClient) {
+	// Validar disponibilidad de SUPABASE_SECRET_KEY antes de modificar profiles
+	const needsAuthUpdate = isActive !== undefined || newPassword !== undefined;
+	const adminClient = needsAuthUpdate ? createSupabaseAdminClient() : null;
+	if (needsAuthUpdate && !adminClient) {
+		return json(
+			{ error: 'Falta SUPABASE_SECRET_KEY en el servidor para esta operación.' },
+			503
+		);
+	}
+
+	let previousProfile: {
+		role: string;
+		full_name: string | null;
+		username: string | null;
+		is_active: boolean;
+	} | null = null;
+	let updatedProfile: Record<string, unknown> | null = null;
+
+	if (Object.keys(updates).length > 0) {
+		if (needsAuthUpdate) {
+			const { data: prev } = await locals.supabase
+				.from('profiles')
+				.select('role, full_name, username, is_active')
+				.eq('id', userId)
+				.maybeSingle();
+			previousProfile = prev;
+		}
+
+		const { data, error } = await locals.supabase
+			.from('profiles')
+			.update(updates)
+			.eq('id', userId)
+			.select(PROFILE_COLUMNS)
+			.single();
+
+		if (error) {
+			const status = mapPgErrorStatus(error.code);
+			const isDuplicate = error.code === '23505';
 			return json(
-				{ error: 'Falta SUPABASE_SECRET_KEY en el servidor para esta operación.' },
-				503
+				{
+					error: isDuplicate
+						? 'Ese nombre de usuario ya está en uso.'
+						: 'No se pudo actualizar el usuario. Intenta de nuevo.',
+				},
+				status
 			);
 		}
 
+		updatedProfile = data;
+	}
+
+	// Operaciones de Auth Admin (ban por baja lógica o cambio de contraseña)
+	if (needsAuthUpdate && adminClient) {
 		const authUpdate: { ban_duration?: string; password?: string } = {};
 		if (isActive !== undefined) {
 			authUpdate.ban_duration = isActive ? 'none' : '876000h';
@@ -207,6 +234,22 @@ export const PATCH: APIRoute = async ({ request, locals }) => {
 		);
 
 		if (authUpdateError) {
+			// Rollback de mejor esfuerzo para evitar desincronización entre profiles y Auth
+			if (updatedProfile && previousProfile) {
+				const rollback: Record<string, unknown> = {};
+				if (updates.role !== undefined) rollback.role = previousProfile.role;
+				if (updates.full_name !== undefined) rollback.full_name = previousProfile.full_name;
+				if (updates.username !== undefined) rollback.username = previousProfile.username;
+				if (updates.is_active !== undefined) rollback.is_active = previousProfile.is_active;
+				if (Object.keys(rollback).length > 0) {
+					await locals.supabase
+						.from('profiles')
+						.update(rollback)
+						.eq('id', userId)
+						.then(() => {});
+				}
+			}
+
 			return json(
 				{ error: 'No se pudo actualizar el acceso del usuario en Supabase Auth.' },
 				500
@@ -214,27 +257,8 @@ export const PATCH: APIRoute = async ({ request, locals }) => {
 		}
 	}
 
-	if (Object.keys(updates).length > 0) {
-		const { data, error } = await locals.supabase
-			.from('profiles')
-			.update(updates)
-			.eq('id', userId)
-			.select(PROFILE_COLUMNS)
-			.single();
-
-		if (error) {
-			const isDuplicate = error.code === '23505';
-			return json(
-				{
-					error: isDuplicate
-						? 'Ese nombre de usuario ya está en uso.'
-						: 'No se pudo actualizar el usuario. Intenta de nuevo.',
-				},
-				isDuplicate ? 409 : 500
-			);
-		}
-
-		return json({ ok: true, user: data }, 200);
+	if (updatedProfile) {
+		return json({ ok: true, user: updatedProfile }, 200);
 	}
 
 	const { data: currentProfile } = await locals.supabase

@@ -1,23 +1,9 @@
 import type { APIRoute } from 'astro';
-import { canUsePos } from '../../lib/auth';
 import { isPaymentMethod } from '../../lib/catalog';
+import { json, mapPgErrorStatus, requireAdmin, requireRole } from '../../lib/http';
 
-function json(body: Record<string, unknown>, status = 200) {
-	return new Response(JSON.stringify(body), {
-		status,
-		headers: { 'Content-Type': 'application/json' },
-	});
-}
-
-function requirePosAccess(locals: App.Locals) {
-	if (!locals.user) {
-		return json({ error: 'No autenticado.' }, 401);
-	}
-	if (!canUsePos(locals.profile?.role)) {
-		return json({ error: 'Solo administrador o cajero pueden acceder a ventas.' }, 403);
-	}
-	return null;
-}
+const requirePosAccess = (locals: App.Locals) =>
+	requireRole(locals, ['admin', 'cajero'], 'Solo administrador o cajero pueden acceder a ventas.');
 
 export const GET: APIRoute = async ({ locals }) => {
 	const authErr = requirePosAccess(locals);
@@ -83,23 +69,20 @@ export const POST: APIRoute = async ({ request, locals }) => {
 	});
 
 	if (error) {
-		const msg = error.message || 'No se pudo completar la venta.';
-		if (error.code === '42501') return json({ error: msg }, 403);
-		if (error.code === 'P0002') return json({ error: msg }, 404);
-		if (error.code === '22023') return json({ error: msg }, 400);
-		return json({ error: 'No se pudo registrar la venta.' }, 500);
+		const status = mapPgErrorStatus(error.code);
+		const msg =
+			status === 500
+				? 'No se pudo registrar la venta.'
+				: error.message || 'No se pudo completar la venta.';
+		return json({ error: msg }, status);
 	}
 
 	return json({ ok: true, result: data }, 201);
 };
 
 export const PATCH: APIRoute = async ({ request, locals }) => {
-	if (!locals.user) {
-		return json({ error: 'No autenticado.' }, 401);
-	}
-	if (locals.profile?.role !== 'admin') {
-		return json({ error: 'Solo un administrador puede cancelar ventas.' }, 403);
-	}
+	const authErr = requireAdmin(locals);
+	if (authErr) return authErr;
 
 	const body = await request.json().catch(() => null);
 	const saleId = String(body?.id ?? '').trim();
@@ -121,11 +104,12 @@ export const PATCH: APIRoute = async ({ request, locals }) => {
 	});
 
 	if (error) {
-		const msg = error.message || 'No se pudo cancelar la venta.';
-		if (error.code === '42501') return json({ error: msg }, 403);
-		if (error.code === 'P0002') return json({ error: msg }, 404);
-		if (error.code === '22023') return json({ error: msg }, 400);
-		return json({ error: 'No se pudo cancelar la venta.' }, 500);
+		const status = mapPgErrorStatus(error.code);
+		const msg =
+			status === 500
+				? 'No se pudo cancelar la venta.'
+				: error.message || 'No se pudo cancelar la venta.';
+		return json({ error: msg }, status);
 	}
 
 	return json({ ok: true, sale: data }, 200);

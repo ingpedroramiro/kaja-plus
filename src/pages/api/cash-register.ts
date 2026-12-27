@@ -1,22 +1,8 @@
 import type { APIRoute } from 'astro';
-import { canUsePos } from '../../lib/auth';
+import { json, requireRole } from '../../lib/http';
 
-function json(body: Record<string, unknown>, status = 200) {
-	return new Response(JSON.stringify(body), {
-		status,
-		headers: { 'Content-Type': 'application/json' },
-	});
-}
-
-function requireCashAccess(locals: App.Locals) {
-	if (!locals.user) {
-		return json({ error: 'No autenticado.' }, 401);
-	}
-	if (!canUsePos(locals.profile?.role)) {
-		return json({ error: 'Solo administrador o cajero pueden operar caja.' }, 403);
-	}
-	return null;
-}
+const requireCashAccess = (locals: App.Locals) =>
+	requireRole(locals, ['admin', 'cajero'], 'Solo administrador o cajero pueden operar caja.');
 
 export const GET: APIRoute = async ({ locals }) => {
 	const authErr = requireCashAccess(locals);
@@ -94,6 +80,22 @@ export const POST: APIRoute = async ({ request, locals }) => {
 		}
 		if (!reason) return json({ error: 'El motivo es obligatorio.' }, 400);
 
+		const { data: reg, error: regErr } = await locals.supabase
+			.from('cash_registers')
+			.select('id, opened_by, status')
+			.eq('id', registerId)
+			.maybeSingle();
+
+		if (regErr || !reg) {
+			return json({ error: 'Caja no encontrada.' }, 404);
+		}
+		if (reg.opened_by !== locals.user!.id && locals.profile?.role !== 'admin') {
+			return json({ error: 'No tienes permiso para registrar movimientos en esta caja.' }, 403);
+		}
+		if (reg.status !== 'abierta') {
+			return json({ error: 'Solo se pueden registrar movimientos en una caja abierta.' }, 400);
+		}
+
 		const { data, error } = await locals.supabase
 			.from('cash_movements')
 			.insert({
@@ -134,18 +136,22 @@ export const POST: APIRoute = async ({ request, locals }) => {
 		if (regErr || !reg) {
 			return json({ error: 'Caja no encontrada.' }, 404);
 		}
+		if (reg.opened_by !== locals.user!.id && locals.profile?.role !== 'admin') {
+			return json({ error: 'No tienes permiso para cerrar esta caja.' }, 403);
+		}
 		if (reg.status !== 'abierta') {
 			return json({ error: 'Esta caja ya está cerrada.' }, 400);
 		}
 
 		// Calcular monto esperado en servidor
+		// Nota: las ventas 'mixto' requieren columnas de desglose en BD para incluir su parte en efectivo con precisión.
 		const [cashSalesRes, movementsRes] = await Promise.all([
 			locals.supabase
 				.from('sales')
 				.select('total')
 				.eq('cash_register_id', registerId)
 				.eq('status', 'completada')
-				.eq('payment_method', 'efectivo'),
+				.in('payment_method', ['efectivo']),
 			locals.supabase
 				.from('cash_movements')
 				.select('type, amount')
@@ -179,11 +185,15 @@ export const POST: APIRoute = async ({ request, locals }) => {
 				difference,
 			})
 			.eq('id', registerId)
+			.eq('status', 'abierta')
 			.select('*')
-			.single();
+			.maybeSingle();
 
 		if (closeErr) {
 			return json({ error: 'No se pudo cerrar el turno de caja.' }, 500);
+		}
+		if (!closed) {
+			return json({ error: 'Esta caja ya fue cerrada previamente.' }, 409);
 		}
 
 		return json({ ok: true, register: closed }, 200);
