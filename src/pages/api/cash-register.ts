@@ -124,7 +124,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
 
 		if (!registerId) return json({ error: 'Falta el ID de la caja.' }, 400);
 		if (!Number.isFinite(countedAmount) || countedAmount < 0) {
-			return json({ error: 'Ingresa el efectivo contado (>= 0).' }, 400);
+			return json({ error: 'Ingresa el efectivo contado (mayor o igual a 0).' }, 400);
 		}
 
 		const { data: reg, error: regErr } = await locals.supabase
@@ -143,25 +143,29 @@ export const POST: APIRoute = async ({ request, locals }) => {
 			return json({ error: 'Esta caja ya está cerrada.' }, 400);
 		}
 
-		// Calcular monto esperado en servidor
-		// Nota: las ventas 'mixto' requieren columnas de desglose en BD para incluir su parte en efectivo con precisión.
+		// Calcular monto esperado en servidor usando sale_payments (con fallback legado)
 		const [cashSalesRes, movementsRes] = await Promise.all([
 			locals.supabase
 				.from('sales')
-				.select('total')
+				.select('id, payment_method, total, sale_payments(method, amount)')
 				.eq('cash_register_id', registerId)
-				.eq('status', 'completada')
-				.in('payment_method', ['efectivo']),
+				.eq('status', 'completada'),
 			locals.supabase
 				.from('cash_movements')
 				.select('type, amount')
 				.eq('cash_register_id', registerId),
 		]);
 
-		const cashSalesTotal = (cashSalesRes.data ?? []).reduce(
-			(sum, s) => sum + Number(s.total ?? 0),
-			0
-		);
+		const cashSalesTotal = (cashSalesRes.data ?? []).reduce((sum, s) => {
+			const payments = Array.isArray(s.sale_payments) ? s.sale_payments : [];
+			if (payments.length > 0) {
+				const cashPortion = payments
+					.filter((p) => p.method === 'efectivo')
+					.reduce((pSum, p) => pSum + Number(p.amount ?? 0), 0);
+				return sum + cashPortion;
+			}
+			return s.payment_method === 'efectivo' ? sum + Number(s.total ?? 0) : sum;
+		}, 0);
 		const ingresos = (movementsRes.data ?? [])
 			.filter((m) => m.type === 'ingreso')
 			.reduce((sum, m) => sum + Number(m.amount ?? 0), 0);
@@ -199,5 +203,5 @@ export const POST: APIRoute = async ({ request, locals }) => {
 		return json({ ok: true, register: closed }, 200);
 	}
 
-	return json({ error: 'Acción inválida. Usa open, movement o close.' }, 400);
+	return json({ error: 'Acción inválida. Usa apertura, movimiento o cierre de caja.' }, 400);
 };

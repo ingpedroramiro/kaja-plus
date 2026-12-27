@@ -117,7 +117,7 @@ const serializedProducts = safeJsonForScript(
 
 			{productsRes.error && (
 				<div class="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
-					No se pudieron cargar los productos activos desde Supabase.
+					No se pudieron cargar los productos activos. Intenta recargar la página.
 				</div>
 			)}
 
@@ -337,6 +337,60 @@ const serializedProducts = safeJsonForScript(
 					</div>
 				</div>
 
+				<div id="mixed-section" class="hidden space-y-3">
+					<p class="text-xs font-medium text-slate-600">
+						Captura el monto de al menos 2 métodos de pago. La suma debe coincidir con el total.
+					</p>
+					<div class="grid gap-2.5">
+						<div class="flex items-center justify-between gap-3">
+							<label for="mixed-efectivo" class="text-xs font-semibold text-slate-700">Efectivo ($)</label>
+							<input
+								type="number"
+								id="mixed-efectivo"
+								data-mixed-method="efectivo"
+								min="0"
+								step="0.01"
+								placeholder="0.00"
+								class="w-36 rounded-xl border border-slate-300 px-3 py-2 text-right font-mono text-sm font-semibold text-slate-900 tabular-nums focus:border-kaja-primary focus:outline-none focus:ring-2 focus:ring-kaja-primary/20"
+							/>
+						</div>
+						<div class="flex items-center justify-between gap-3">
+							<label for="mixed-tarjeta" class="text-xs font-semibold text-slate-700">Tarjeta ($)</label>
+							<input
+								type="number"
+								id="mixed-tarjeta"
+								data-mixed-method="tarjeta"
+								min="0"
+								step="0.01"
+								placeholder="0.00"
+								class="w-36 rounded-xl border border-slate-300 px-3 py-2 text-right font-mono text-sm font-semibold text-slate-900 tabular-nums focus:border-kaja-primary focus:outline-none focus:ring-2 focus:ring-kaja-primary/20"
+							/>
+						</div>
+						<div class="flex items-center justify-between gap-3">
+							<label for="mixed-transferencia" class="text-xs font-semibold text-slate-700">Transferencia ($)</label>
+							<input
+								type="number"
+								id="mixed-transferencia"
+								data-mixed-method="transferencia"
+								min="0"
+								step="0.01"
+								placeholder="0.00"
+								class="w-36 rounded-xl border border-slate-300 px-3 py-2 text-right font-mono text-sm font-semibold text-slate-900 tabular-nums focus:border-kaja-primary focus:outline-none focus:ring-2 focus:ring-kaja-primary/20"
+							/>
+						</div>
+					</div>
+					<div id="mixed-summary" class="space-y-1 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-xs">
+						<div class="flex items-center justify-between text-slate-600">
+							<span>Suma ingresada</span>
+							<span id="mixed-sum" class="font-mono font-semibold text-slate-900 tabular-nums">$0.00</span>
+						</div>
+						<div class="flex items-center justify-between">
+							<span id="mixed-diff-label" class="font-semibold text-slate-700">Diferencia</span>
+							<span id="mixed-diff" class="font-mono text-sm font-bold text-slate-700 tabular-nums">$0.00</span>
+						</div>
+					</div>
+				</div>
+
 				<div>
 					<label for="sale-notes" class="mb-1 block text-xs font-semibold text-slate-700">
 						Notas (opcional)
@@ -420,6 +474,9 @@ const serializedProducts = safeJsonForScript(
 	<script id="pos-cashier-data" type="application/json" set:html={safeJsonForScript(cashierName)}></script>
 
 	<script>
+		import { getQuantityStep, isValidQuantityForUnit } from '../lib/catalog';
+		import { escapeHtml } from '../lib/http';
+
 		interface PosProduct {
 			id: string;
 			category_id: string | null;
@@ -630,15 +687,18 @@ const serializedProducts = safeJsonForScript(
 
 				const qtyInput = document.createElement('input');
 				qtyInput.type = 'number';
-				qtyInput.min = '0.001';
+				const step = getQuantityStep(item.product.unit);
+				qtyInput.min = step;
 				qtyInput.max = String(item.product.stock);
-				qtyInput.step = item.product.unit === 'pza' ? '1' : '0.001';
+				qtyInput.step = step;
 				qtyInput.value = fmtQty(item.quantity);
 				qtyInput.className = 'w-14 bg-transparent text-center font-mono text-xs font-semibold text-slate-900 focus:outline-none';
 				qtyInput.addEventListener('change', () => {
 					const val = Number(qtyInput.value);
 					if (!Number.isFinite(val) || val <= 0) {
 						cart.delete(item.product.id);
+					} else if (!isValidQuantityForUnit(val, item.product.unit)) {
+						showToast(`"${item.product.name}" (${item.product.unit}) solo admite cantidades enteras.`, true);
 					} else if (val > item.product.stock) {
 						showToast(`Máximo disponible: ${fmtQty(item.product.stock)} ${item.product.unit}`, true);
 						cart.set(item.product.id, { ...item, quantity: item.product.stock });
@@ -686,6 +746,12 @@ const serializedProducts = safeJsonForScript(
 		const checkoutForm = document.getElementById('checkout-form') as HTMLFormElement | null;
 		const modalTotalEl = document.getElementById('modal-total');
 		const cashSection = document.getElementById('cash-section');
+		const mixedSection = document.getElementById('mixed-section');
+		const mixedInputs = Array.from(document.querySelectorAll<HTMLInputElement>('[data-mixed-method]'));
+		const mixedSumEl = document.getElementById('mixed-sum');
+		const mixedDiffEl = document.getElementById('mixed-diff');
+		const mixedDiffLabelEl = document.getElementById('mixed-diff-label');
+		const mixedSummaryEl = document.getElementById('mixed-summary');
 		const receivedInput = document.getElementById('amount-received') as HTMLInputElement | null;
 		const modalChangeEl = document.getElementById('modal-change');
 		const notesInput = document.getElementById('sale-notes') as HTMLInputElement | null;
@@ -697,10 +763,63 @@ const serializedProducts = safeJsonForScript(
 			return checked?.value ?? 'efectivo';
 		}
 
+		function getMixedPayments() {
+			const payments: Array<{ method: string; amount: number }> = [];
+			let sumCents = 0;
+			for (const input of mixedInputs) {
+				const method = input.dataset.mixedMethod ?? '';
+				const raw = Number(input.value || 0);
+				if (Number.isFinite(raw) && raw > 0) {
+					const cents = Math.round(raw * 100);
+					if (cents > 0) {
+						payments.push({ method, amount: cents / 100 });
+						sumCents += cents;
+					}
+				}
+			}
+			return { payments, sumCents, sum: sumCents / 100 };
+		}
+
+		function updateMixedSummary() {
+			const { total } = getTotals();
+			const totalCents = Math.round(total * 100);
+			const { sumCents, sum } = getMixedPayments();
+			const diffCents = sumCents - totalCents;
+
+			if (mixedSumEl) mixedSumEl.textContent = fmtMoney(sum);
+			if (mixedDiffEl && mixedDiffLabelEl && mixedSummaryEl) {
+				if (diffCents === 0) {
+					mixedDiffLabelEl.textContent = 'Monto exacto';
+					mixedDiffLabelEl.className = 'font-semibold text-emerald-800';
+					mixedDiffEl.textContent = fmtMoney(0);
+					mixedDiffEl.className = 'font-mono text-sm font-bold text-emerald-700 tabular-nums';
+					mixedSummaryEl.className = 'space-y-1 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs';
+				} else if (diffCents < 0) {
+					mixedDiffLabelEl.textContent = 'Falta por cubrir';
+					mixedDiffLabelEl.className = 'font-semibold text-amber-800';
+					mixedDiffEl.textContent = fmtMoney(Math.abs(diffCents) / 100);
+					mixedDiffEl.className = 'font-mono text-sm font-bold text-amber-700 tabular-nums';
+					mixedSummaryEl.className = 'space-y-1 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs';
+				} else {
+					mixedDiffLabelEl.textContent = 'Excede el total';
+					mixedDiffLabelEl.className = 'font-semibold text-red-800';
+					mixedDiffEl.textContent = `+${fmtMoney(diffCents / 100)}`;
+					mixedDiffEl.className = 'font-mono text-sm font-bold text-red-700 tabular-nums';
+					mixedSummaryEl.className = 'space-y-1 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs';
+				}
+			}
+		}
+
 		function updateChange() {
 			const { total } = getTotals();
 			const method = getSelectedMethod();
 			cashSection?.classList.toggle('hidden', method !== 'efectivo');
+			mixedSection?.classList.toggle('hidden', method !== 'mixto');
+
+			if (method === 'mixto') {
+				updateMixedSummary();
+				return;
+			}
 			if (method !== 'efectivo' || !modalChangeEl || !receivedInput) return;
 
 			const received = Number(receivedInput.value || 0);
@@ -713,12 +832,17 @@ const serializedProducts = safeJsonForScript(
 			if (cart.size === 0) return;
 			if (modalTotalEl) modalTotalEl.textContent = fmtMoney(total);
 			if (receivedInput) receivedInput.value = total.toFixed(2);
+			for (const input of mixedInputs) input.value = '';
 			if (checkoutErr) checkoutErr.classList.add('hidden');
 			updateChange();
 			checkoutModal?.classList.remove('hidden');
 			checkoutModal?.classList.add('flex');
-			receivedInput?.focus();
-			receivedInput?.select();
+			if (getSelectedMethod() === 'efectivo') {
+				receivedInput?.focus();
+				receivedInput?.select();
+			} else if (getSelectedMethod() === 'mixto') {
+				mixedInputs[0]?.focus();
+			}
 		}
 
 		function closeCheckout() {
@@ -737,6 +861,7 @@ const serializedProducts = safeJsonForScript(
 			r.addEventListener('change', updateChange);
 		});
 		receivedInput?.addEventListener('input', updateChange);
+		mixedInputs.forEach((input) => input.addEventListener('input', updateMixedSummary));
 
 		document.querySelectorAll<HTMLButtonElement>('[data-quick-cash]').forEach((btn) => {
 			btn.addEventListener('click', () => {
@@ -777,14 +902,6 @@ const serializedProducts = safeJsonForScript(
 				dateStyle: 'short',
 				timeStyle: 'short',
 			}).format(new Date(sale.created_at));
-
-			const escapeHtml = (value: unknown) =>
-				String(value ?? '')
-					.replace(/&/g, '&amp;')
-					.replace(/</g, '&lt;')
-					.replace(/>/g, '&gt;')
-					.replace(/"/g, '&quot;')
-					.replace(/'/g, '&#39;');
 
 			const rows = items
 				.map(
@@ -827,11 +944,27 @@ const serializedProducts = safeJsonForScript(
 			e.preventDefault();
 			if (!confirmBtn || !checkoutErr) return;
 
-			const { discount } = getTotals();
+			const { discount, total } = getTotals();
 			const payment_method = getSelectedMethod();
 			const amount_received =
 				payment_method === 'efectivo' ? Number(receivedInput?.value || 0) : null;
 			const notes = notesInput?.value.trim() || null;
+
+			let payments: Array<{ method: string; amount: number }> | null = null;
+			if (payment_method === 'mixto') {
+				const mixed = getMixedPayments();
+				if (mixed.payments.length < 2) {
+					checkoutErr.textContent = 'En pago mixto debes ingresar al menos 2 métodos con monto mayor a 0.';
+					checkoutErr.classList.remove('hidden');
+					return;
+				}
+				if (mixed.sumCents !== Math.round(total * 100)) {
+					checkoutErr.textContent = `La suma del pago mixto (${fmtMoney(mixed.sum)}) debe coincidir exactamente con el total (${fmtMoney(total)}).`;
+					checkoutErr.classList.remove('hidden');
+					return;
+				}
+				payments = mixed.payments;
+			}
 
 			const items = Array.from(cart.values()).map((i) => ({
 				product_id: i.product.id,
@@ -845,7 +978,7 @@ const serializedProducts = safeJsonForScript(
 				const res = await fetch('/api/sales', {
 					method: 'POST',
 					headers: { 'Content-Type': 'application/json' },
-					body: JSON.stringify({ items, payment_method, discount, amount_received, notes }),
+					body: JSON.stringify({ items, payment_method, discount, amount_received, notes, payments }),
 				});
 				const payload = await res.json().catch(() => ({}));
 				if (!res.ok) {

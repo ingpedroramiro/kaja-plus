@@ -12,7 +12,7 @@ export const GET: APIRoute = async ({ locals }) => {
 	const { data, error } = await locals.supabase
 		.from('sales')
 		.select(
-			'id, folio, cashier_id, subtotal, discount, total, payment_method, amount_received, change_amount, status, notes, created_at, sale_items(id, product_id, product_name, unit_price, quantity, line_total)'
+			'id, folio, cashier_id, subtotal, discount, total, payment_method, amount_received, change_amount, status, notes, created_at, sale_items(id, product_id, product_name, unit_price, quantity, line_total), sale_payments(id, method, amount)'
 		)
 		.order('created_at', { ascending: false })
 		.limit(50);
@@ -55,6 +55,28 @@ export const POST: APIRoute = async ({ request, locals }) => {
 		return json({ error: 'Ingresa el monto recibido en efectivo.' }, 400);
 	}
 
+	const VALID_SPLIT_METHODS = new Set(['efectivo', 'tarjeta', 'transferencia']);
+	let payments: Array<{ method: string; amount: number }> | null = null;
+	if (paymentMethod === 'mixto') {
+		const rawPayments = Array.isArray(body?.payments) ? body.payments : [];
+		const parsed: Array<{ method: string; amount: number }> = [];
+		for (const p of rawPayments) {
+			const method = String(p?.method ?? '').trim();
+			const amount = Number(p?.amount ?? 0);
+			if (!VALID_SPLIT_METHODS.has(method) || !Number.isFinite(amount) || amount <= 0) {
+				return json(
+					{ error: 'Cada pago mixto debe tener un método válido (efectivo, tarjeta o transferencia) y un monto mayor a 0.' },
+					400
+				);
+			}
+			parsed.push({ method, amount: Math.round(amount * 100) / 100 });
+		}
+		if (parsed.length < 2) {
+			return json({ error: 'El pago mixto requiere al menos 2 métodos de pago con monto mayor a 0.' }, 400);
+		}
+		payments = parsed;
+	}
+
 	const items = rawItems.map((item: { product_id?: unknown; quantity?: unknown }) => ({
 		product_id: String(item?.product_id ?? '').trim(),
 		quantity: Number(item?.quantity ?? 0),
@@ -66,14 +88,23 @@ export const POST: APIRoute = async ({ request, locals }) => {
 		p_discount: discount,
 		p_amount_received: amountReceived,
 		p_notes: notes,
+		p_payments: payments,
 	});
 
 	if (error) {
 		const status = mapPgErrorStatus(error.code);
+		const safeRpcBusinessError =
+			error.code === '22023' || error.code === 'P0002' || error.code === '42501';
 		const msg =
-			status === 500
-				? 'No se pudo registrar la venta.'
-				: error.message || 'No se pudo completar la venta.';
+			safeRpcBusinessError && error.message
+				? error.message
+				: status === 403
+					? 'No tienes permiso para registrar esta venta.'
+					: status === 404
+						? 'Uno o más productos no fueron encontrados.'
+						: status === 400
+							? 'No se pudo completar la venta. Verifica los productos y el monto recibido.'
+							: 'No se pudo registrar la venta.';
 		return json({ error: msg }, status);
 	}
 
@@ -105,10 +136,18 @@ export const PATCH: APIRoute = async ({ request, locals }) => {
 
 	if (error) {
 		const status = mapPgErrorStatus(error.code);
+		const safeRpcBusinessError =
+			error.code === '22023' || error.code === 'P0002' || error.code === '42501';
 		const msg =
-			status === 500
-				? 'No se pudo cancelar la venta.'
-				: error.message || 'No se pudo cancelar la venta.';
+			safeRpcBusinessError && error.message
+				? error.message
+				: status === 403
+					? 'No tienes permiso para cancelar esta venta.'
+					: status === 404
+						? 'Venta no encontrada.'
+						: status === 400
+							? 'No se pudo cancelar la venta. Verifica el estado y motivo.'
+							: 'No se pudo cancelar la venta.';
 		return json({ error: msg }, status);
 	}
 

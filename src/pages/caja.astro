@@ -43,7 +43,7 @@ if (activeRegister) {
 	const [salesRes, movsRes] = await Promise.all([
 		Astro.locals.supabase
 			.from('sales')
-			.select('total, payment_method, status')
+			.select('id, total, payment_method, status, sale_payments(method, amount)')
 			.eq('cash_register_id', activeRegister.id)
 			.eq('status', 'completada'),
 		Astro.locals.supabase
@@ -54,7 +54,20 @@ if (activeRegister) {
 	]);
 
 	for (const s of salesRes.data ?? []) {
-		if (s.payment_method === 'efectivo') {
+		const payments = Array.isArray(s.sale_payments) ? s.sale_payments : [];
+		if (payments.length > 0) {
+			let hasCash = false;
+			for (const p of payments) {
+				const amount = Number(p.amount ?? 0);
+				if (p.method === 'efectivo') {
+					cashSalesTotal += amount;
+					if (amount > 0) hasCash = true;
+				} else {
+					otherSalesTotal += amount;
+				}
+			}
+			if (hasCash) cashSalesCount++;
+		} else if (s.payment_method === 'efectivo') {
 			cashSalesTotal += Number(s.total ?? 0);
 			cashSalesCount++;
 		} else {
@@ -116,7 +129,7 @@ const closedRegisters = registers.filter((r) => r.status === 'cerrada');
 
 	{error && (
 		<div class="mb-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
-			No se pudieron cargar los turnos de caja desde Supabase.
+			No se pudieron cargar los turnos de caja. Intenta recargar la página.
 		</div>
 	)}
 
