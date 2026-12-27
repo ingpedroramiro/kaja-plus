@@ -13,11 +13,19 @@ export const GET: APIRoute = async ({ url, locals }) => {
 	const activeParam = url.searchParams.get('active');
 	const q = url.searchParams.get('q')?.trim().toLowerCase() ?? '';
 
+	const rawPage = Number(url.searchParams.get('page') ?? 1);
+	const page = Number.isFinite(rawPage) && rawPage >= 1 ? Math.floor(rawPage) : 1;
+	const rawLimitParam = url.searchParams.get('limit');
+	const parsedLimit = rawLimitParam !== null ? Number(rawLimitParam) : NaN;
+	const limit = Number.isFinite(parsedLimit) && parsedLimit >= 1 ? Math.min(Math.floor(parsedLimit), 500) : 500;
+	const fromIdx = (page - 1) * limit;
+	const toIdx = fromIdx + limit - 1;
+
 	let query = locals.supabase
 		.from('categories')
-		.select(CATEGORY_COLUMNS)
+		.select(CATEGORY_COLUMNS, { count: 'exact' })
 		.order('name', { ascending: true })
-		.limit(500);
+		.range(fromIdx, toIdx);
 
 	if (activeParam === 'true') {
 		query = query.eq('is_active', true);
@@ -25,7 +33,14 @@ export const GET: APIRoute = async ({ url, locals }) => {
 		query = query.eq('is_active', false);
 	}
 
-	const { data, error } = await query;
+	if (q) {
+		const safeQ = q.replace(/[%_(),]/g, '').trim();
+		if (safeQ) {
+			query = query.or(`name.ilike.%${safeQ}%,description.ilike.%${safeQ}%`);
+		}
+	}
+
+	const { data, error, count } = await query;
 
 	if (error) {
 		return json({ error: 'No se pudieron cargar las categorías.' }, 500);
@@ -40,7 +55,10 @@ export const GET: APIRoute = async ({ url, locals }) => {
 			)
 		: rows;
 
-	return json({ ok: true, categories: filtered }, 200);
+	const total = count ?? filtered.length;
+	const totalPages = Math.max(1, Math.ceil(total / limit));
+
+	return json({ ok: true, categories: filtered, pagination: { page, limit, total, totalPages } }, 200);
 };
 
 export const POST: APIRoute = async ({ request, locals }) => {

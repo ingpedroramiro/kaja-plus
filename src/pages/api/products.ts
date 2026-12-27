@@ -1,6 +1,6 @@
 import type { APIRoute } from 'astro';
 import { canManageCatalog } from '../../lib/auth';
-import { isLowStock, isValidUnit } from '../../lib/catalog';
+import { allowsDecimalQuantity, isLowStock, isValidQuantityForUnit, isValidUnit } from '../../lib/catalog';
 import { json, requireRole } from '../../lib/http';
 
 const PRODUCT_COLUMNS =
@@ -46,11 +46,18 @@ export const GET: APIRoute = async ({ url, locals }) => {
 	const lowStockOnly = url.searchParams.get('low_stock') === 'true';
 	const q = url.searchParams.get('q')?.trim().toLowerCase() ?? '';
 
+	const rawPage = Number(url.searchParams.get('page') ?? 1);
+	const page = Number.isFinite(rawPage) && rawPage >= 1 ? Math.floor(rawPage) : 1;
+	const rawLimitParam = url.searchParams.get('limit');
+	const parsedLimit = rawLimitParam !== null ? Number(rawLimitParam) : NaN;
+	const limit = Number.isFinite(parsedLimit) && parsedLimit >= 1 ? Math.min(Math.floor(parsedLimit), 500) : 500;
+	const fromIdx = (page - 1) * limit;
+	const toIdx = fromIdx + limit - 1;
+
 	let query = locals.supabase
 		.from('products')
-		.select(PRODUCT_COLUMNS)
-		.order('name', { ascending: true })
-		.limit(500);
+		.select(PRODUCT_COLUMNS, { count: 'exact' })
+		.order('name', { ascending: true });
 
 	if (activeParam === 'true') {
 		query = query.eq('is_active', true);
@@ -64,7 +71,20 @@ export const GET: APIRoute = async ({ url, locals }) => {
 		query = query.eq('category_id', categoryId);
 	}
 
-	const { data, error } = await query;
+	if (q) {
+		const safeQ = q.replace(/[%_(),]/g, '').trim();
+		if (safeQ) {
+			query = query.or(
+				`name.ilike.%${safeQ}%,sku.ilike.%${safeQ}%,barcode.ilike.%${safeQ}%`
+			);
+		}
+	}
+
+	if (!lowStockOnly) {
+		query = query.range(fromIdx, toIdx);
+	}
+
+	const { data, error, count } = await query;
 
 	if (error) {
 		return json({ error: 'No se pudieron cargar los productos.' }, 500);
@@ -80,10 +100,6 @@ export const GET: APIRoute = async ({ url, locals }) => {
 		cost_price?: number;
 	}>;
 
-	if (lowStockOnly) {
-		rows = rows.filter((p) => isLowStock(p));
-	}
-
 	if (q) {
 		rows = rows.filter(
 			(p) =>
@@ -93,12 +109,21 @@ export const GET: APIRoute = async ({ url, locals }) => {
 		);
 	}
 
+	let total = count ?? rows.length;
+	if (lowStockOnly) {
+		rows = rows.filter((p) => isLowStock(p));
+		total = rows.length;
+		rows = rows.slice(fromIdx, toIdx + 1);
+	}
+
 	// Ocultar cost_price para roles sin permiso de gestión de catálogo
 	if (!canManageCatalog(locals.profile?.role)) {
 		rows = rows.map(({ cost_price: _omit, ...rest }) => rest);
 	}
 
-	return json({ ok: true, products: rows }, 200);
+	const totalPages = Math.max(1, Math.ceil(total / limit));
+
+	return json({ ok: true, products: rows, pagination: { page, limit, total, totalPages } }, 200);
 };
 
 export const POST: APIRoute = async ({ request, locals }) => {
@@ -136,8 +161,14 @@ export const POST: APIRoute = async ({ request, locals }) => {
 	if (stock === null) {
 		return json({ error: 'El stock inicial debe ser un número válido.' }, 400);
 	}
+	if (!isValidQuantityForUnit(stock, unit)) {
+		return json({ error: `La unidad "${unit}" solo admite stock inicial entero.` }, 400);
+	}
 	if (minStock === null || minStock < 0) {
 		return json({ error: 'El stock mínimo debe ser un número mayor o igual a 0.' }, 400);
+	}
+	if (!isValidQuantityForUnit(minStock, unit)) {
+		return json({ error: `La unidad "${unit}" solo admite stock mínimo entero.` }, 400);
 	}
 
 	const { data, error } = await locals.supabase
@@ -164,6 +195,9 @@ export const POST: APIRoute = async ({ request, locals }) => {
 		}
 		if (error.code === '23503') {
 			return json({ error: 'La categoría seleccionada no existe.' }, 400);
+		}
+		if (error.code === '23514') {
+			return json({ error: 'Los valores de stock no cumplen las reglas para la unidad seleccionada.' }, 400);
 		}
 		if (error.code === '42501') {
 			return json({ error: 'No tienes permiso para crear productos.' }, 403);
@@ -242,7 +276,7 @@ export const PATCH: APIRoute = async ({ request, locals }) => {
 		return json(
 			{
 				error:
-					'El stock no puede editarse directamente. Registra un movimiento en /api/inventory.',
+					'El stock no puede editarse directamente. Registra un movimiento desde la sección Inventario.',
 			},
 			400
 		);
@@ -264,6 +298,42 @@ export const PATCH: APIRoute = async ({ request, locals }) => {
 		return json({ error: 'No hay campos para actualizar.' }, 400);
 	}
 
+	if (updates.unit !== undefined || updates.min_stock !== undefined) {
+		const { data: current, error: currentErr } = await locals.supabase
+			.from('products')
+			.select('unit, stock, min_stock')
+			.eq('id', id)
+			.maybeSingle();
+
+		if (currentErr) {
+			return json({ error: 'No se pudo verificar el producto.' }, 500);
+		}
+		if (!current) {
+			return json({ error: 'Producto no encontrado.' }, 404);
+		}
+
+		const effectiveUnit = String(updates.unit ?? current.unit);
+		const effectiveStock = Number(current.stock ?? 0);
+		const effectiveMinStock = Number(updates.min_stock ?? current.min_stock ?? 0);
+
+		if (!allowsDecimalQuantity(effectiveUnit)) {
+			if (!Number.isInteger(effectiveStock)) {
+				return json(
+					{
+						error: `No puedes cambiar a "${effectiveUnit}" mientras el stock actual tenga decimales. Ajusta el stock primero.`,
+					},
+					400
+				);
+			}
+			if (!Number.isInteger(effectiveMinStock)) {
+				return json(
+					{ error: `La unidad "${effectiveUnit}" solo admite stock mínimo entero.` },
+					400
+				);
+			}
+		}
+	}
+
 	const { data, error } = await locals.supabase
 		.from('products')
 		.update(updates)
@@ -277,6 +347,9 @@ export const PATCH: APIRoute = async ({ request, locals }) => {
 		}
 		if (error.code === '23503') {
 			return json({ error: 'La categoría seleccionada no existe.' }, 400);
+		}
+		if (error.code === '23514') {
+			return json({ error: 'Los valores de stock no cumplen las reglas para la unidad seleccionada.' }, 400);
 		}
 		if (error.code === '42501') {
 			return json({ error: 'No tienes permiso para actualizar productos.' }, 403);

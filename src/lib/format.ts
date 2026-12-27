@@ -1,5 +1,54 @@
 import type { AppRole } from './auth';
 
+const DEFAULT_APP_TIMEZONE = 'America/Mexico_City';
+
+export function getAppTimeZone(): string {
+	const envTz =
+		typeof process !== 'undefined' && process.env?.APP_TIMEZONE
+			? process.env.APP_TIMEZONE.trim()
+			: '';
+	return envTz || DEFAULT_APP_TIMEZONE;
+}
+
+export function getDateStringInTimeZone(date = new Date(), timeZone = getAppTimeZone()): string {
+	return new Intl.DateTimeFormat('en-CA', {
+		timeZone,
+		year: 'numeric',
+		month: '2-digit',
+		day: '2-digit',
+	}).format(date);
+}
+
+export function getTimeZoneOffset(dateStr: string, timeZone = getAppTimeZone()): string {
+	const refDate = new Date(`${dateStr}T12:00:00Z`);
+	if (Number.isNaN(refDate.getTime())) return '-06:00';
+	const parts = new Intl.DateTimeFormat('en-US', {
+		timeZone,
+		timeZoneName: 'longOffset',
+	}).formatToParts(refDate);
+	const tzName = parts.find((p) => p.type === 'timeZoneName')?.value ?? '';
+	const match = tzName.match(/GMT([+-]\d{2}:\d{2})/);
+	if (match) return match[1];
+	if (tzName === 'GMT') return '+00:00';
+	return '-06:00';
+}
+
+export function getDateRangeBoundsIso(
+	dateStr: string,
+	timeZone = getAppTimeZone()
+): { startIso: string; endIso: string } {
+	const offset = getTimeZoneOffset(dateStr, timeZone);
+	return {
+		startIso: `${dateStr}T00:00:00.000${offset}`,
+		endIso: `${dateStr}T23:59:59.999${offset}`,
+	};
+}
+
+export function getTodayStartIso(timeZone = getAppTimeZone()): string {
+	const today = getDateStringInTimeZone(new Date(), timeZone);
+	return getDateRangeBoundsIso(today, timeZone).startIso;
+}
+
 export function formatDate(iso?: string | null): string {
 	if (!iso) return 'N/D';
 	const date = new Date(iso);

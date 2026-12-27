@@ -65,18 +65,30 @@ const uncategorizedCount = productList.filter((p) => !p.category_id).length;
 			</p>
 		</div>
 
-		{canWrite && (
-			<button
-				type="button"
-				id="open-create-btn"
-				class="inline-flex items-center gap-2 rounded-xl bg-kaja-primary px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-kaja-primary-light focus:outline-none focus:ring-2 focus:ring-kaja-primary/40"
+		<div class="flex flex-wrap items-center gap-2.5">
+			<a
+				href="/api/products-csv"
+				class="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 shadow-xs transition hover:border-kaja-primary hover:text-kaja-primary"
 			>
-				<svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
-					<path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
+				<svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+					<path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" />
 				</svg>
-				Nuevo producto
-			</button>
-		)}
+				Exportar CSV
+			</a>
+
+			{canWrite && (
+				<button
+					type="button"
+					id="open-create-btn"
+					class="inline-flex items-center gap-2 rounded-xl bg-kaja-primary px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-kaja-primary-light focus:outline-none focus:ring-2 focus:ring-kaja-primary/40"
+				>
+					<svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
+						<path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
+					</svg>
+					Nuevo producto
+				</button>
+			)}
+		</div>
 	</div>
 
 	{!canWrite && (
@@ -92,7 +104,7 @@ const uncategorizedCount = productList.filter((p) => !p.category_id).length;
 
 	{error && (
 		<div class="mb-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
-			No se pudieron cargar los productos desde Supabase.
+			No se pudieron cargar los productos. Intenta recargar la página.
 		</div>
 	)}
 
@@ -466,8 +478,15 @@ const uncategorizedCount = productList.filter((p) => !p.category_id).length;
 									id="prod-stock"
 									step="0.001"
 									value="0"
-									class="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-kaja-primary focus:outline-none focus:ring-2 focus:ring-kaja-primary/20"
+									class="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-kaja-primary focus:outline-none focus:ring-2 focus:ring-kaja-primary/20 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500"
 								/>
+								<p id="prod-stock-hint" class="mt-1 hidden text-[11px] text-slate-500">
+									Para cambiar el stock, registra un movimiento en{' '}
+									<a href="/inventario" class="font-semibold text-kaja-primary hover:underline">
+										Inventario
+									</a>
+									.
+								</p>
 							</div>
 
 							<div>
@@ -555,6 +574,8 @@ const uncategorizedCount = productList.filter((p) => !p.category_id).length;
 	></div>
 
 	<script>
+		import { getQuantityStep, isValidQuantityForUnit } from '../lib/catalog';
+
 		const searchInput = document.getElementById('search-input') as HTMLInputElement | null;
 		const categoryFilter = document.getElementById('category-filter') as HTMLSelectElement | null;
 		const statusFilter = document.getElementById('status-filter') as HTMLSelectElement | null;
@@ -624,6 +645,7 @@ const uncategorizedCount = productList.filter((p) => !p.category_id).length;
 		const costInput = document.getElementById('prod-cost') as HTMLInputElement | null;
 		const saleInput = document.getElementById('prod-sale') as HTMLInputElement | null;
 		const stockInput = document.getElementById('prod-stock') as HTMLInputElement | null;
+		const stockHint = document.getElementById('prod-stock-hint');
 		const minStockInput = document.getElementById('prod-min-stock') as HTMLInputElement | null;
 		const descInput = document.getElementById('prod-description') as HTMLTextAreaElement | null;
 		const formError = document.getElementById('form-error');
@@ -677,6 +699,8 @@ const uncategorizedCount = productList.filter((p) => !p.category_id).length;
 				costInput.value = String(data.cost_price ?? 0);
 				saleInput.value = String(data.sale_price ?? 0);
 				stockInput.value = String(data.stock ?? 0);
+				stockInput.disabled = true;
+				stockHint?.classList.remove('hidden');
 				minStockInput.value = String(data.min_stock ?? 0);
 				descInput.value = data.description;
 			} else {
@@ -690,14 +714,26 @@ const uncategorizedCount = productList.filter((p) => !p.category_id).length;
 				costInput.value = '0';
 				saleInput.value = '0';
 				stockInput.value = '0';
+				stockInput.disabled = false;
+				stockHint?.classList.add('hidden');
 				minStockInput.value = '0';
 				descInput.value = '';
 			}
 
+			syncQuantitySteps();
 			modal.classList.remove('hidden');
 			modal.classList.add('flex');
 			nameInput.focus();
 		}
+
+		function syncQuantitySteps() {
+			if (!unitInput || !stockInput || !minStockInput) return;
+			const step = getQuantityStep(unitInput.value);
+			stockInput.step = step;
+			minStockInput.step = step;
+		}
+
+		unitInput?.addEventListener('change', syncQuantitySteps);
 
 		function closeModal() {
 			modal?.classList.add('hidden');
@@ -750,8 +786,22 @@ const uncategorizedCount = productList.filter((p) => !p.category_id).length;
 				return;
 			}
 
+			const isEdit = Boolean(id);
+			const stockVal = Number(stockInput.value || 0);
+			const minStockVal = Number(minStockInput.value || 0);
+			if (!isEdit && !isValidQuantityForUnit(stockVal, unitInput.value)) {
+				formError.textContent = `La unidad "${unitInput.value}" solo admite stock entero.`;
+				formError.classList.remove('hidden');
+				return;
+			}
+			if (!isValidQuantityForUnit(minStockVal, unitInput.value)) {
+				formError.textContent = `La unidad "${unitInput.value}" solo admite stock mínimo entero.`;
+				formError.classList.remove('hidden');
+				return;
+			}
+
 			const body = {
-				...(id ? { id } : {}),
+				...(isEdit ? { id } : { stock: stockVal }),
 				name,
 				category_id: categoryInput.value || null,
 				unit: unitInput.value,
@@ -759,8 +809,7 @@ const uncategorizedCount = productList.filter((p) => !p.category_id).length;
 				barcode: barcodeInput.value.trim() || null,
 				cost_price: Number(costInput.value || 0),
 				sale_price: Number(saleInput.value || 0),
-				stock: Number(stockInput.value || 0),
-				min_stock: Number(minStockInput.value || 0),
+				min_stock: minStockVal,
 				description: descInput.value.trim() || null,
 			};
 
@@ -768,7 +817,6 @@ const uncategorizedCount = productList.filter((p) => !p.category_id).length;
 			formError.classList.add('hidden');
 
 			try {
-				const isEdit = Boolean(id);
 				const res = await fetch('/api/products', {
 					method: isEdit ? 'PATCH' : 'POST',
 					headers: { 'Content-Type': 'application/json' },

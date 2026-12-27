@@ -1,6 +1,8 @@
 export const PRODUCT_UNITS = ['pza', 'kg', 'lt', 'caja', 'paq'] as const;
 export type ProductUnit = (typeof PRODUCT_UNITS)[number];
 
+export const DECIMAL_UNITS = ['kg', 'lt'] as const;
+
 export const UNIT_LABELS: Record<ProductUnit, string> = {
 	pza: 'Pieza (pza)',
 	kg: 'Kilogramo (kg)',
@@ -64,6 +66,20 @@ export function formatQuantity(value: number | string | null | undefined): strin
 
 export function isValidUnit(unit: string): unit is ProductUnit {
 	return (PRODUCT_UNITS as readonly string[]).includes(unit);
+}
+
+export function allowsDecimalQuantity(unit: string): boolean {
+	return (DECIMAL_UNITS as readonly string[]).includes(unit);
+}
+
+export function getQuantityStep(unit: string): '0.001' | '1' {
+	return allowsDecimalQuantity(unit) ? '0.001' : '1';
+}
+
+export function isValidQuantityForUnit(value: number, unit: string): boolean {
+	if (!Number.isFinite(value)) return false;
+	if (allowsDecimalQuantity(unit)) return true;
+	return Number.isInteger(value);
 }
 
 export function isLowStock(product: Pick<Product, 'stock' | 'min_stock' | 'is_active'>): boolean {

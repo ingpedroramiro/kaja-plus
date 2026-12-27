@@ -1,5 +1,6 @@
 import type { APIRoute } from 'astro';
-import { isManualMovementType } from '../../lib/catalog';
+import { isManualMovementType, isValidQuantityForUnit } from '../../lib/catalog';
+import { getDateRangeBoundsIso } from '../../lib/format';
 import { isValidDateParam, json, mapPgErrorStatus, requireRole } from '../../lib/http';
 
 const requireInventoryRead = (locals: App.Locals) =>
@@ -21,13 +22,22 @@ export const GET: APIRoute = async ({ url, locals }) => {
 	const from = url.searchParams.get('from')?.trim();
 	const to = url.searchParams.get('to')?.trim();
 
+	const rawPage = Number(url.searchParams.get('page') ?? 1);
+	const page = Number.isFinite(rawPage) && rawPage >= 1 ? Math.floor(rawPage) : 1;
+	const rawLimitParam = url.searchParams.get('limit');
+	const parsedLimit = rawLimitParam !== null ? Number(rawLimitParam) : NaN;
+	const limit = Number.isFinite(parsedLimit) && parsedLimit >= 1 ? Math.min(Math.floor(parsedLimit), 500) : 200;
+	const fromIdx = (page - 1) * limit;
+	const toIdx = fromIdx + limit - 1;
+
 	let query = locals.supabase
 		.from('stock_movements')
 		.select(
-			'id, product_id, type, quantity, stock_before, stock_after, reason, reference_id, created_by, created_at, products(id, name, unit, sku), profiles(id, full_name, username, email)'
+			'id, product_id, type, quantity, stock_before, stock_after, reason, reference_id, created_by, created_at, products(id, name, unit, sku), profiles(id, full_name, username, email)',
+			{ count: 'exact' }
 		)
 		.order('created_at', { ascending: false })
-		.limit(200);
+		.range(fromIdx, toIdx);
 
 	if (productId) {
 		query = query.eq('product_id', productId);
@@ -36,26 +46,33 @@ export const GET: APIRoute = async ({ url, locals }) => {
 		query = query.eq('type', type);
 	}
 	if (from && !isValidDateParam(from)) {
-		return json({ error: 'Fecha "from" inválida. Usa el formato YYYY-MM-DD.' }, 400);
+		return json({ error: 'La fecha de inicio no es válida. Usa el formato AAAA-MM-DD.' }, 400);
 	}
 	if (to && !isValidDateParam(to)) {
-		return json({ error: 'Fecha "to" inválida. Usa el formato YYYY-MM-DD.' }, 400);
+		return json({ error: 'La fecha de fin no es válida. Usa el formato AAAA-MM-DD.' }, 400);
+	}
+	if (from && to && from > to) {
+		return json({ error: 'La fecha de inicio no puede ser posterior a la fecha de fin.' }, 400);
 	}
 
 	if (from) {
-		query = query.gte('created_at', `${from}T00:00:00`);
+		query = query.gte('created_at', getDateRangeBoundsIso(from).startIso);
 	}
 	if (to) {
-		query = query.lte('created_at', `${to}T23:59:59.999`);
+		query = query.lte('created_at', getDateRangeBoundsIso(to).endIso);
 	}
 
-	const { data, error } = await query;
+	const { data, error, count } = await query;
 
 	if (error) {
 		return json({ error: 'No se pudo cargar el historial de movimientos.' }, 500);
 	}
 
-	return json({ ok: true, movements: data ?? [] }, 200);
+	const rows = data ?? [];
+	const total = count ?? rows.length;
+	const totalPages = Math.max(1, Math.ceil(total / limit));
+
+	return json({ ok: true, movements: rows, pagination: { page, limit, total, totalPages } }, 200);
 };
 
 export const POST: APIRoute = async ({ request, locals }) => {
@@ -94,6 +111,22 @@ export const POST: APIRoute = async ({ request, locals }) => {
 		return json({ error: 'El motivo no debe exceder 300 caracteres.' }, 400);
 	}
 
+	const { data: product, error: prodErr } = await locals.supabase
+		.from('products')
+		.select('unit')
+		.eq('id', productId)
+		.maybeSingle();
+
+	if (prodErr) {
+		return json({ error: 'No se pudo verificar el producto.' }, 500);
+	}
+	if (!product) {
+		return json({ error: 'Producto no encontrado.' }, 404);
+	}
+	if (!isValidQuantityForUnit(quantity, product.unit)) {
+		return json({ error: `La unidad "${product.unit}" solo admite cantidades enteras.` }, 400);
+	}
+
 	const { data, error } = await locals.supabase.rpc('register_stock_movement', {
 		p_product_id: productId,
 		p_type: type,
@@ -103,10 +136,18 @@ export const POST: APIRoute = async ({ request, locals }) => {
 
 	if (error) {
 		const status = mapPgErrorStatus(error.code);
+		const safeRpcBusinessError =
+			error.code === '22023' || error.code === 'P0002' || error.code === '42501';
 		const msg =
-			status === 500
-				? 'No se pudo registrar el movimiento de stock.'
-				: error.message || 'No se pudo registrar el movimiento.';
+			safeRpcBusinessError && error.message
+				? error.message
+				: status === 403
+					? 'No tienes permiso para registrar este movimiento.'
+					: status === 404
+						? 'Producto no encontrado.'
+						: status === 400
+							? 'No se pudo registrar el movimiento. Verifica los datos ingresados.'
+							: 'No se pudo registrar el movimiento de stock.';
 		return json({ error: msg }, status);
 	}
 
