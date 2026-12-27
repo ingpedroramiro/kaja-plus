@@ -148,7 +148,7 @@ Cada fase desbloquea la siguiente y se puede ir marcando conforme se completa y 
 **Objetivo:** Controlar aperturas, cierres, diferencias de efectivo y cancelaciones auditadas.
 
 ### Base de datos (Supabase)
-- [ ] Tabla `public.cash_registers`:
+- [x] Tabla `public.cash_registers`:
   - `id uuid primary key default gen_random_uuid()`
   - `opened_by uuid not null references public.profiles(id)`
   - `opened_at timestamptz not null default now()`
@@ -159,12 +159,12 @@ Cada fase desbloquea la siguiente y se puede ir marcando conforme se completa y 
   - `counted_amount numeric(12,2)`
   - `difference numeric(12,2)`
   - `status text not null default 'abierta' check (status in ('abierta', 'cerrada'))`
-- [ ] Tabla `public.cash_movements` (entradas/retiros manuales de efectivo en caja).
-- [ ] Auditoría de cancelaciones en `public.sales` (`cancelled_by`, `cancelled_at`, `cancel_reason`).
+- [x] Tabla `public.cash_movements` (entradas/retiros manuales de efectivo en caja).
+- [x] Auditoría de cancelaciones en `public.sales` (`cancelled_by`, `cancelled_at`, `cancel_reason`).
 
 ### UI y API
-- [ ] `src/pages/caja.astro`: abrir turno, registrar ingresos/retiros de caja, cerrar turno con arqueo y diferencia.
-- [ ] `src/pages/ventas.astro`: historial de ventas con filtros por fecha, cajero, método de pago y estado; reimpresión de ticket y cancelación autorizada (solo `admin`, revierte stock automáticamente).
+- [x] `src/pages/caja.astro`: abrir turno, registrar ingresos/retiros de caja, cerrar turno con arqueo y diferencia.
+- [x] `src/pages/ventas.astro`: historial de ventas con filtros por fecha, cajero, método de pago y estado; reimpresión de ticket y cancelación autorizada (solo `admin`, revierte stock automáticamente).
 
 ---
 

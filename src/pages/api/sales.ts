@@ -92,3 +92,41 @@ export const POST: APIRoute = async ({ request, locals }) => {
 
 	return json({ ok: true, result: data }, 201);
 };
+
+export const PATCH: APIRoute = async ({ request, locals }) => {
+	if (!locals.user) {
+		return json({ error: 'No autenticado.' }, 401);
+	}
+	if (locals.profile?.role !== 'admin') {
+		return json({ error: 'Solo un administrador puede cancelar ventas.' }, 403);
+	}
+
+	const body = await request.json().catch(() => null);
+	const saleId = String(body?.id ?? '').trim();
+	const reason = String(body?.reason ?? '').trim();
+
+	if (!saleId) {
+		return json({ error: 'Falta el ID de la venta.' }, 400);
+	}
+	if (!reason) {
+		return json({ error: 'El motivo de cancelación es obligatorio.' }, 400);
+	}
+	if (reason.length > 300) {
+		return json({ error: 'El motivo no debe exceder 300 caracteres.' }, 400);
+	}
+
+	const { data, error } = await locals.supabase.rpc('cancel_sale', {
+		p_sale_id: saleId,
+		p_reason: reason,
+	});
+
+	if (error) {
+		const msg = error.message || 'No se pudo cancelar la venta.';
+		if (error.code === '42501') return json({ error: msg }, 403);
+		if (error.code === 'P0002') return json({ error: msg }, 404);
+		if (error.code === '22023') return json({ error: msg }, 400);
+		return json({ error: 'No se pudo cancelar la venta.' }, 500);
+	}
+
+	return json({ ok: true, sale: data }, 200);
+};
