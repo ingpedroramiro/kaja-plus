@@ -1,6 +1,7 @@
 ---
 import AppLayout from '../layouts/AppLayout.astro';
 import { canManageCatalog } from '../lib/auth';
+import { formatDate } from '../lib/format';
 
 const user = Astro.locals.user;
 const profile = Astro.locals.profile;
@@ -15,8 +16,12 @@ const [{ data: categories, error }, { data: products }] = await Promise.all([
 	Astro.locals.supabase
 		.from('categories')
 		.select('id, name, description, is_active, created_at, updated_at')
-		.order('name', { ascending: true }),
-	Astro.locals.supabase.from('products').select('id, category_id, is_active'),
+		.order('name', { ascending: true })
+		.limit(500),
+	Astro.locals.supabase
+		.from('products')
+		.select('id, category_id, is_active')
+		.limit(500),
 ]);
 
 const categoryList = categories ?? [];
@@ -33,11 +38,6 @@ const totalCount = categoryList.length;
 const activeCount = categoryList.filter((c) => c.is_active).length;
 const inactiveCount = totalCount - activeCount;
 const withProductsCount = categoryList.filter((c) => (productCounts.get(c.id) ?? 0) > 0).length;
-
-const formatDate = (iso?: string) => {
-	if (!iso) return 'N/D';
-	return new Intl.DateTimeFormat('es-MX', { dateStyle: 'medium' }).format(new Date(iso));
-};
 ---
 
 <AppLayout title="Kaja+ | Categorías" pageTitle="Categorías">
