@@ -1,5 +1,8 @@
 @import "tailwindcss";
 
+/* Modo oscuro por clase (.dark en <html>) — Tailwind CSS v4 */
+@custom-variant dark (&:where(.dark, .dark *));
+
 @theme {
 	/* Paleta 04 — Azul Cobalto + Ámbar Oro */
 	--color-kaja-primary: #1E3EAA;
@@ -12,8 +15,217 @@
 }
 
 :root {
+	color-scheme: light;
 	--color-primary: #1E3EAA;
 	--color-accent: #F49C0D;
 	--color-surface-light: #F6F8F8;
 	--color-text-on-dark: #FFFFFF;
+}
+
+.dark {
+	color-scheme: dark;
+	--color-kaja-surface: #0B1120;
+	--color-surface-light: #0B1120;
+}
+
+@media print {
+	html.dark {
+		color-scheme: light;
+		--color-kaja-surface: #FFFFFF;
+	}
+}
+
+/* Adaptación automática a modo oscuro para todas las vistas internas (.kaja-app-main),
+   incluyendo nodos HTML dinámicos generados por scripts de cliente (modales, carrito, tablas).
+   Limitado a pantalla para preservar tickets e impresiones en blanco y negro. */
+@media screen {
+	html.dark .kaja-app-main .bg-white {
+		background-color: #0F172A;
+	}
+	html.dark .kaja-app-main .bg-slate-50,
+	html.dark .kaja-app-main .bg-slate-50\/50,
+	html.dark .kaja-app-main .bg-slate-50\/70 {
+		background-color: rgba(30, 41, 59, 0.55);
+	}
+	html.dark .kaja-app-main .bg-slate-100 {
+		background-color: #1E293B;
+	}
+	html.dark .kaja-app-main .bg-slate-200,
+	html.dark .kaja-app-main .bg-slate-200\/80 {
+		background-color: #334155;
+	}
+	html.dark .kaja-app-main .bg-slate-900 {
+		background-color: #334155;
+	}
+	html.dark .kaja-app-main .bg-slate-900\/50 {
+		background-color: rgba(2, 6, 23, 0.72);
+	}
+	html.dark .kaja-app-main .bg-kaja-primary\/5 {
+		background-color: rgba(59, 130, 246, 0.12);
+	}
+	html.dark .kaja-app-main .bg-kaja-primary\/10 {
+		background-color: rgba(59, 130, 246, 0.18);
+	}
+	html.dark .kaja-app-main .bg-emerald-50,
+	html.dark .kaja-app-main .bg-emerald-50\/70 {
+		background-color: rgba(16, 185, 129, 0.14);
+	}
+	html.dark .kaja-app-main .bg-amber-50 {
+		background-color: rgba(245, 158, 11, 0.15);
+	}
+	html.dark .kaja-app-main .bg-sky-50 {
+		background-color: rgba(14, 165, 233, 0.15);
+	}
+	html.dark .kaja-app-main .bg-red-50 {
+		background-color: rgba(239, 68, 68, 0.14);
+	}
+
+	/* Bordes y divisores */
+	html.dark .kaja-app-main .border-slate-100,
+	html.dark .kaja-app-main .border-slate-200,
+	html.dark .kaja-app-main .border-slate-200\/90 {
+		border-color: #1E293B;
+	}
+	html.dark .kaja-app-main .border-slate-300 {
+		border-color: #334155;
+	}
+	html.dark .kaja-app-main .divide-slate-100 > :not(:first-child),
+	html.dark .kaja-app-main .divide-slate-200 > :not(:first-child) {
+		border-color: #1E293B;
+	}
+	html.dark .kaja-app-main .border-emerald-200 {
+		border-color: rgba(52, 211, 153, 0.35);
+	}
+	html.dark .kaja-app-main .border-amber-200,
+	html.dark .kaja-app-main .border-amber-300,
+	html.dark .kaja-app-main .border-amber-300\/90 {
+		border-color: rgba(251, 191, 36, 0.35);
+	}
+	html.dark .kaja-app-main .border-sky-200 {
+		border-color: rgba(56, 189, 248, 0.35);
+	}
+	html.dark .kaja-app-main .border-red-200 {
+		border-color: rgba(248, 113, 113, 0.35);
+	}
+	html.dark .kaja-app-main .border-kaja-primary\/30 {
+		border-color: rgba(96, 165, 250, 0.35);
+	}
+
+	/* Rings */
+	html.dark .kaja-app-main .ring-emerald-200 {
+		--tw-ring-color: rgba(52, 211, 153, 0.3);
+	}
+	html.dark .kaja-app-main .ring-amber-200 {
+		--tw-ring-color: rgba(251, 191, 36, 0.3);
+	}
+	html.dark .kaja-app-main .ring-sky-200 {
+		--tw-ring-color: rgba(56, 189, 248, 0.3);
+	}
+	html.dark .kaja-app-main .ring-kaja-primary\/15,
+	html.dark .kaja-app-main .ring-kaja-primary\/20,
+	html.dark .kaja-app-main .ring-kaja-primary\/40 {
+		--tw-ring-color: rgba(96, 165, 250, 0.35);
+	}
+
+	/* Tipografía */
+	html.dark .kaja-app-main .text-slate-950,
+	html.dark .kaja-app-main .text-slate-900 {
+		color: #F8FAFC;
+	}
+	html.dark .kaja-app-main .text-slate-800 {
+		color: #E2E8F0;
+	}
+	html.dark .kaja-app-main .text-slate-700 {
+		color: #CBD5E1;
+	}
+	html.dark .kaja-app-main .text-slate-600 {
+		color: #94A3B8;
+	}
+	html.dark .kaja-app-main .text-slate-500 {
+		color: #94A3B8;
+	}
+	html.dark .kaja-app-main .text-slate-400 {
+		color: #64748B;
+	}
+	html.dark .kaja-app-main .text-kaja-primary {
+		color: #93C5FD;
+	}
+	html.dark .kaja-app-main .text-emerald-600,
+	html.dark .kaja-app-main .text-emerald-700,
+	html.dark .kaja-app-main .text-emerald-800,
+	html.dark .kaja-app-main .text-emerald-900 {
+		color: #6EE7B7;
+	}
+	html.dark .kaja-app-main .text-amber-800,
+	html.dark .kaja-app-main .text-amber-900 {
+		color: #FCD34D;
+	}
+	html.dark .kaja-app-main .text-sky-700 {
+		color: #7DD3FC;
+	}
+	html.dark .kaja-app-main .text-red-600,
+	html.dark .kaja-app-main .text-red-700,
+	html.dark .kaja-app-main .text-red-800 {
+		color: #FCA5A5;
+	}
+	html.dark .kaja-app-main .placeholder-slate-400::placeholder {
+		color: #64748B;
+	}
+
+	/* Estados hover */
+	html.dark .kaja-app-main .hover\:bg-slate-50:hover,
+	html.dark .kaja-app-main .hover\:bg-slate-50\/70:hover,
+	html.dark .kaja-app-main .hover\:bg-slate-50\/80:hover {
+		background-color: rgba(30, 41, 59, 0.75);
+	}
+	html.dark .kaja-app-main .hover\:bg-slate-100:hover {
+		background-color: #1E293B;
+	}
+	html.dark .kaja-app-main .hover\:bg-slate-800:hover {
+		background-color: #475569;
+	}
+	html.dark .kaja-app-main .hover\:bg-emerald-100:hover {
+		background-color: rgba(16, 185, 129, 0.24);
+	}
+	html.dark .kaja-app-main .hover\:bg-red-50:hover,
+	html.dark .kaja-app-main .hover\:bg-red-100:hover {
+		background-color: rgba(239, 68, 68, 0.22);
+	}
+	html.dark .kaja-app-main .hover\:text-slate-900:hover,
+	html.dark .kaja-app-main .hover\:text-slate-700:hover {
+		color: #F8FAFC;
+	}
+	html.dark .kaja-app-main .hover\:text-slate-600:hover {
+		color: #CBD5E1;
+	}
+	html.dark .kaja-app-main .hover\:text-kaja-primary:hover {
+		color: #93C5FD;
+	}
+	html.dark .kaja-app-main .hover\:text-red-600:hover,
+	html.dark .kaja-app-main .hover\:text-red-700:hover {
+		color: #FCA5A5;
+	}
+	html.dark .kaja-app-main .hover\:border-kaja-primary:hover,
+	html.dark .kaja-app-main .hover\:border-kaja-primary\/35:hover,
+	html.dark .kaja-app-main .hover\:border-kaja-primary\/40:hover {
+		border-color: #60A5FA;
+	}
+
+	/* Controles de formulario nativos dentro de vistas internas */
+	html.dark .kaja-app-main input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+	html.dark .kaja-app-main select,
+	html.dark .kaja-app-main textarea {
+		background-color: #0B1120;
+		border-color: #334155;
+		color: #F1F5F9;
+	}
+	html.dark .kaja-app-main input:focus,
+	html.dark .kaja-app-main select:focus,
+	html.dark .kaja-app-main textarea:focus {
+		border-color: #60A5FA;
+	}
+	html.dark .kaja-app-main select option {
+		background-color: #0F172A;
+		color: #F1F5F9;
+	}
 }

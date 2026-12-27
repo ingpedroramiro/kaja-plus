@@ -1,5 +1,6 @@
 ---
 import Layout from './Layout.astro';
+import ThemeToggle from '../components/ThemeToggle.astro';
 import { getRoleLabel, type AppRole } from '../lib/auth';
 import { getInitials, getRoleBadgeClass } from '../lib/format';
 
@@ -130,17 +131,17 @@ const isActive = (href: string) => currentPath === href || currentPath.startsWit
 		<!-- Backdrop móvil -->
 		<div
 			id="sidebar-backdrop"
-			class="fixed inset-0 z-40 hidden bg-slate-900/40 backdrop-blur-[1px] transition-opacity lg:hidden print:hidden"
+			class="fixed inset-0 z-40 hidden bg-slate-900/40 backdrop-blur-[1px] transition-opacity dark:bg-slate-950/70 lg:hidden print:hidden"
 			aria-hidden="true"
 		></div>
 
 		<!-- Sidebar -->
 		<aside
 			id="app-sidebar"
-			class="fixed inset-y-0 left-0 z-50 flex w-64 -translate-x-full flex-col border-r border-slate-200 bg-white transition-transform duration-200 ease-out lg:translate-x-0 print:hidden"
+			class="fixed inset-y-0 left-0 z-50 flex w-64 -translate-x-full flex-col border-r border-slate-200 bg-white transition-transform duration-200 ease-out dark:border-slate-800 dark:bg-slate-900 lg:translate-x-0 print:hidden"
 			aria-label="Navegación principal"
 		>
-			<div class="flex h-16 items-center justify-between border-b border-slate-200 px-5">
+			<div class="flex h-16 items-center justify-between border-b border-slate-200 px-5 dark:border-slate-800">
 				<a href="/dashboard" data-astro-prefetch="hover" class="flex items-center gap-2.5">
 					<img
 						src="/logos/paleta-04-azul-cobalto-ambar-oro/monograma-tema-claro.png"
@@ -148,9 +149,17 @@ const isActive = (href: string) => currentPath === href || currentPath.startsWit
 						width="32"
 						height="32"
 						decoding="async"
-						class="h-8 w-8 object-contain"
+						class="h-8 w-8 object-contain dark:hidden"
 					/>
-					<span class="text-xl font-bold tracking-tight text-kaja-primary">
+					<img
+						src="/logos/paleta-04-azul-cobalto-ambar-oro/monograma-tema-oscuro.png"
+						alt="Kaja+"
+						width="32"
+						height="32"
+						decoding="async"
+						class="hidden h-8 w-8 object-contain dark:block"
+					/>
+					<span class="text-xl font-bold tracking-tight text-kaja-primary dark:text-white">
 						Kaja<span class="text-kaja-accent">+</span>
 					</span>
 				</a>
@@ -158,7 +167,7 @@ const isActive = (href: string) => currentPath === href || currentPath.startsWit
 				<button
 					type="button"
 					id="close-sidebar-btn"
-					class="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 lg:hidden"
+					class="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white lg:hidden"
 					aria-label="Cerrar menú"
 				>
 					<svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
@@ -170,7 +179,7 @@ const isActive = (href: string) => currentPath === href || currentPath.startsWit
 			<nav class="flex-1 space-y-6 overflow-y-auto px-3 py-5">
 				{groupedNavSections.map((section) => (
 					<div>
-						<p class="mb-2 px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+						<p class="mb-2 px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
 							{section.label}
 						</p>
 						<ul class="space-y-1">
@@ -184,8 +193,8 @@ const isActive = (href: string) => currentPath === href || currentPath.startsWit
 											data-astro-prefetch="hover"
 											class={`flex items-center ${hasReadOnlySupport ? 'justify-between gap-2' : 'gap-3'} rounded-xl px-3 py-2.5 text-sm font-medium transition ${
 												isActive(item.href)
-													? 'bg-kaja-primary/10 text-kaja-primary'
-													: 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+													? 'bg-kaja-primary/10 text-kaja-primary dark:bg-kaja-primary/25 dark:text-blue-300'
+													: 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white'
 											}`}
 											aria-current={isActive(item.href) ? 'page' : undefined}
 										>
@@ -193,7 +202,7 @@ const isActive = (href: string) => currentPath === href || currentPath.startsWit
 												<>
 													<span class="flex items-center gap-3 truncate">
 														<svg
-															class={`h-5 w-5 shrink-0 ${isActive(item.href) ? 'text-kaja-primary' : 'text-slate-400'}`}
+															class={`h-5 w-5 shrink-0 ${isActive(item.href) ? 'text-kaja-primary dark:text-blue-300' : 'text-slate-400 dark:text-slate-500'}`}
 															fill="none"
 															viewBox="0 0 24 24"
 															stroke="currentColor"
@@ -204,7 +213,7 @@ const isActive = (href: string) => currentPath === href || currentPath.startsWit
 														<span class="truncate">{item.label}</span>
 													</span>
 													{isReadOnly && (
-														<span class="shrink-0 rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500">
+														<span class="shrink-0 rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500 dark:bg-slate-800 dark:text-slate-400">
 															Ver
 														</span>
 													)}
@@ -212,7 +221,7 @@ const isActive = (href: string) => currentPath === href || currentPath.startsWit
 											) : (
 												<>
 													<svg
-														class={`h-5 w-5 shrink-0 ${isActive(item.href) ? 'text-kaja-primary' : 'text-slate-400'}`}
+														class={`h-5 w-5 shrink-0 ${isActive(item.href) ? 'text-kaja-primary dark:text-blue-300' : 'text-slate-400 dark:text-slate-500'}`}
 														fill="none"
 														viewBox="0 0 24 24"
 														stroke="currentColor"
@@ -233,7 +242,7 @@ const isActive = (href: string) => currentPath === href || currentPath.startsWit
 			</nav>
 
 			<!-- Usuario en pie del sidebar -->
-			<div class="border-t border-slate-200 p-4">
+			<div class="border-t border-slate-200 p-4 dark:border-slate-800">
 				<div class="flex items-center gap-3">
 					<div
 						class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-kaja-primary text-xs font-bold text-white"
@@ -241,8 +250,8 @@ const isActive = (href: string) => currentPath === href || currentPath.startsWit
 						{initials}
 					</div>
 					<div class="min-w-0 flex-1">
-						<p class="truncate text-sm font-semibold text-slate-900">{displayName}</p>
-						<p class="truncate text-xs text-slate-500">
+						<p class="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">{displayName}</p>
+						<p class="truncate text-xs text-slate-500 dark:text-slate-400">
 							{profile?.username ? `@${profile.username}` : user?.email}
 						</p>
 					</div>
@@ -253,13 +262,13 @@ const isActive = (href: string) => currentPath === href || currentPath.startsWit
 		<!-- Contenido principal -->
 		<div class="flex min-h-screen flex-col lg:pl-64 print:pl-0">
 			<header
-				class="sticky top-0 z-30 flex h-16 items-center justify-between gap-4 border-b border-slate-200 bg-white/95 px-4 backdrop-blur sm:px-6 print:hidden"
+				class="sticky top-0 z-30 flex h-16 items-center justify-between gap-4 border-b border-slate-200 bg-white/95 px-4 backdrop-blur dark:border-slate-800 dark:bg-slate-900/95 sm:px-6 print:hidden"
 			>
 				<div class="flex min-w-0 items-center gap-3">
 					<button
 						type="button"
 						id="open-sidebar-btn"
-						class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 lg:hidden"
+						class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white lg:hidden"
 						aria-label="Abrir menú"
 						aria-controls="app-sidebar"
 						aria-expanded="false"
@@ -269,22 +278,23 @@ const isActive = (href: string) => currentPath === href || currentPath.startsWit
 						</svg>
 					</button>
 					{pageTitle && (
-						<span class="truncate text-sm font-semibold text-slate-700 sm:text-base">
+						<span class="truncate text-sm font-semibold text-slate-700 dark:text-slate-200 sm:text-base">
 							{pageTitle}
 						</span>
 					)}
 				</div>
 
-				<div class="flex items-center gap-3">
+				<div class="flex items-center gap-2.5 sm:gap-3">
 					<span
 						class={`hidden rounded-full border px-3 py-1 text-xs font-semibold sm:inline-flex ${getRoleBadgeClass(role)}`}
 					>
 						{roleLabel}
 					</span>
+					<ThemeToggle />
 					<form method="POST" action="/api/auth/logout">
 						<button
 							type="submit"
-							class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 transition hover:border-kaja-primary hover:text-kaja-primary"
+							class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 transition hover:border-kaja-primary hover:text-kaja-primary dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-blue-400 dark:hover:text-blue-300"
 						>
 							Cerrar sesión
 						</button>
@@ -292,7 +302,7 @@ const isActive = (href: string) => currentPath === href || currentPath.startsWit
 				</div>
 			</header>
 
-			<main class="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 sm:py-8 print:max-w-none print:p-0">
+			<main class="kaja-app-main mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 sm:py-8 print:max-w-none print:p-0">
 				<slot />
 			</main>
 		</div>

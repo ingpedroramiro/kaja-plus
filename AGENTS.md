@@ -3,9 +3,16 @@
 ## Exploración del proyecto (CodeGraph)
 
 - **Usa CodeGraph primero** para buscar, explorar y analizar dependencias dentro del proyecto antes de hacer búsquedas manuales:
+  - `codegraph status` para verificar si el índice está actualizado o si hay cambios pendientes.
   - `codegraph explore "<consulta>"` para leer código relevante y rutas de llamadas en una sola consulta.
   - `codegraph callers <simbolo>` / `codegraph impact <simbolo>` antes de modificar símbolos compartidos.
-  - `codegraph sync` después de crear, modificar o eliminar archivos.
+  - `codegraph sync` después de crear, modificar o eliminar archivos (y antes de explorar si `status` reporta cambios pendientes).
+- **En Windows / PowerShell:** si la ejecución de scripts bloquea `codegraph.ps1`, usa `codegraph.cmd`. Si `node` o `codegraph.cmd` no están en el `PATH` de la sesión, añádelos temporalmente:
+  ```powershell
+  $env:PATH = "C:\Program Files\nodejs;C:\Users\PC\AppData\Roaming\npm;$env:PATH"
+  codegraph.cmd status
+  ```
+- **Qué ignorar en Git:** `.codegraph/codegraph.db` ya está ignorado (no hacer commit).
 
 ## Stack y arquitectura
 

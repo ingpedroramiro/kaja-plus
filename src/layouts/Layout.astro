@@ -23,9 +23,25 @@ const {
 			type="image/png"
 			href="/logos/paleta-04-azul-cobalto-ambar-oro/icono-app-oscuro.png"
 		/>
+		<script is:inline>
+			(() => {
+				function applySavedTheme() {
+					try {
+						const stored = localStorage.getItem('kaja-theme');
+						const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+						const isDark = stored === 'dark' || (!stored && prefersDark);
+						document.documentElement.classList.toggle('dark', isDark);
+					} catch {
+						// Ignorar si localStorage no está disponible
+					}
+				}
+				applySavedTheme();
+				document.addEventListener('astro:after-swap', applySavedTheme);
+			})();
+		</script>
 		<title>{title}</title>
 	</head>
-	<body class="min-h-screen bg-kaja-surface text-slate-900 antialiased">
+	<body class="min-h-screen bg-kaja-surface text-slate-900 antialiased transition-colors duration-150 dark:text-slate-100 print:bg-white print:text-slate-900">
 		<slot />
 	</body>
 </html>
