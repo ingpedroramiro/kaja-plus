@@ -10,6 +10,7 @@ const STATIC_PREFIXES = ['/_astro/', '/logos/', '/favicon.'];
 
 const PROTECTED_PREFIXES = [
 	'/dashboard',
+	'/perfil',
 	'/admin',
 	'/categorias',
 	'/productos',
@@ -19,10 +20,13 @@ const PROTECTED_PREFIXES = [
 	'/ventas',
 	'/entregas',
 	'/reportes',
+	'/api/profile',
 ];
 const ADMIN_PREFIXES = ['/admin', '/api/admin', '/reportes', '/api/reports-csv'];
 const CSRF_PROTECTED_PREFIXES = [
+	'/api/auth/login',
 	'/api/auth/logout',
+	'/api/profile',
 	'/api/admin',
 	'/api/categories',
 	'/api/products',
@@ -31,6 +35,14 @@ const CSRF_PROTECTED_PREFIXES = [
 	'/api/cash-register',
 	'/api/deliveries',
 ];
+const SECURITY_HEADERS: Record<string, string> = {
+	'X-Content-Type-Options': 'nosniff',
+	'X-Frame-Options': 'DENY',
+	'Referrer-Policy': 'same-origin',
+	'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+	'Content-Security-Policy':
+		"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' https://*.supabase.co; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+};
 const UNSAFE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
 function matchesPrefix(pathname: string, prefix: string): boolean {
@@ -197,6 +209,10 @@ export const onRequest = defineMiddleware(
 
 		// Propagar cabeceras anti-caché emitidas por @supabase/ssr cuando se escriben cookies.
 		for (const [key, value] of Object.entries(pendingHeaders)) {
+			response.headers.set(key, value);
+		}
+
+		for (const [key, value] of Object.entries(SECURITY_HEADERS)) {
 			response.headers.set(key, value);
 		}
 

@@ -31,12 +31,12 @@ export const LOGIN_ERROR_MESSAGES = {
 	missing_fields: 'Ingresa tu usuario o correo electrónico y contraseña.',
 	invalid_credentials: 'Usuario, correo o contraseña incorrectos.',
 	inactive: 'Tu cuenta está desactivada. Contacta al administrador.',
-	email_unconfirmed: 'Tu correo aún no ha sido confirmado en Supabase.',
+	email_unconfirmed: 'Tu correo aún no ha sido confirmado. Revisa tu bandeja o contacta al administrador.',
 	rate_limited: 'Demasiados intentos. Espera un momento e intenta de nuevo.',
 	invalid_email: 'El formato del correo electrónico no es válido.',
 	network: 'Error de conexión con el servidor de autenticación.',
 	missing_secret_key:
-		'El inicio de sesión con usuario requiere configurar SUPABASE_SECRET_KEY en el servidor (.env). Mientras tanto, ingresa con tu correo electrónico.',
+		'Por el momento no se puede iniciar sesión con usuario. Ingresa con tu correo electrónico o contacta al administrador.',
 	unknown: 'No se pudo iniciar sesión. Verifica tus credenciales.',
 } as const;
 

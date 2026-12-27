@@ -242,8 +242,17 @@ const isActive = (href: string) => currentPath === href || currentPath.startsWit
 			</nav>
 
 			<!-- Usuario en pie del sidebar -->
-			<div class="border-t border-slate-200 p-4 dark:border-slate-800">
-				<div class="flex items-center gap-3">
+			<div class="border-t border-slate-200 p-3 dark:border-slate-800">
+				<a
+					href="/perfil"
+					data-astro-prefetch="hover"
+					class={`flex items-center gap-3 rounded-xl px-2 py-2 transition ${
+						isActive('/perfil')
+							? 'bg-kaja-primary/10 text-kaja-primary dark:bg-kaja-primary/25 dark:text-blue-300'
+							: 'hover:bg-slate-100 dark:hover:bg-slate-800'
+					}`}
+					aria-current={isActive('/perfil') ? 'page' : undefined}
+				>
 					<div
 						class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-kaja-primary text-xs font-bold text-white"
 					>
@@ -255,7 +264,7 @@ const isActive = (href: string) => currentPath === href || currentPath.startsWit
 							{profile?.username ? `@${profile.username}` : user?.email}
 						</p>
 					</div>
-				</div>
+				</a>
 			</div>
 		</aside>
 

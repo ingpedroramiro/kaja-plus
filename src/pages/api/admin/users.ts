@@ -15,7 +15,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
 	const adminClient = createSupabaseAdminClient();
 	if (!adminClient) {
 		return json(
-			{ error: 'Falta SUPABASE_SECRET_KEY en el servidor para crear usuarios.' },
+			{ error: 'El servicio de creación de usuarios no está disponible en este momento.' },
 			503
 		);
 	}
@@ -74,7 +74,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
 		if (msg.includes('already') || msg.includes('registered') || msg.includes('exists')) {
 			return json({ error: 'Ya existe una cuenta con ese correo electrónico.' }, 409);
 		}
-		return json({ error: 'No se pudo crear el usuario en Supabase Auth.' }, 500);
+		return json({ error: 'No se pudo crear la cuenta del usuario.' }, 500);
 	}
 
 	const { data: profile, error: profileError } = await adminClient
@@ -173,7 +173,7 @@ export const PATCH: APIRoute = async ({ request, locals }) => {
 	const adminClient = needsAuthUpdate ? createSupabaseAdminClient() : null;
 	if (needsAuthUpdate && !adminClient) {
 		return json(
-			{ error: 'Falta SUPABASE_SECRET_KEY en el servidor para esta operación.' },
+			{ error: 'Esta operación no está disponible en este momento.' },
 			503
 		);
 	}
@@ -243,16 +243,22 @@ export const PATCH: APIRoute = async ({ request, locals }) => {
 				if (updates.username !== undefined) rollback.username = previousProfile.username;
 				if (updates.is_active !== undefined) rollback.is_active = previousProfile.is_active;
 				if (Object.keys(rollback).length > 0) {
-					await locals.supabase
+					const { error: rollbackError } = await locals.supabase
 						.from('profiles')
 						.update(rollback)
-						.eq('id', userId)
-						.then(() => {});
+						.eq('id', userId);
+					if (rollbackError) {
+						console.error('Error al revertir perfil tras fallo de Auth Admin:', {
+							userId,
+							code: rollbackError.code,
+						});
+					}
 				}
+				invalidateProfileCache(userId);
 			}
 
 			return json(
-				{ error: 'No se pudo actualizar el acceso del usuario en Supabase Auth.' },
+				{ error: 'No se pudo actualizar el acceso del usuario.' },
 				500
 			);
 		}

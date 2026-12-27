@@ -5,6 +5,7 @@ import {
 	getLoginErrorCode,
 	type LoginErrorCode,
 } from '../../../lib/auth';
+import { checkRateLimit, resetRateLimit } from '../../../lib/rate-limit';
 import { createSupabaseAdminClient } from '../../../lib/supabase';
 
 export const POST: APIRoute = async ({ request, locals, redirect }) => {
@@ -24,18 +25,41 @@ export const POST: APIRoute = async ({ request, locals, redirect }) => {
 		password = String(formData.get('password') ?? '');
 	}
 
-	const fail = (code: LoginErrorCode, status: number) => {
+	const fail = (
+		code: LoginErrorCode,
+		status: number,
+		extraHeaders?: Record<string, string>
+	) => {
 		if (wantsJson) {
 			return new Response(JSON.stringify({ error: LOGIN_ERROR_MESSAGES[code], code }), {
 				status,
-				headers: { 'Content-Type': 'application/json' },
+				headers: { 'Content-Type': 'application/json', ...extraHeaders },
 			});
 		}
-		return redirect(
+		const response = redirect(
 			`/login?error=${encodeURIComponent(code)}&identifier=${encodeURIComponent(identifier)}`,
 			303
 		);
+		if (extraHeaders) {
+			for (const [key, value] of Object.entries(extraHeaders)) {
+				response.headers.set(key, value);
+			}
+		}
+		return response;
 	};
+
+	const clientIp =
+		request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'local';
+	const rateLimitKey = identifier
+		? `login:${clientIp}:${identifier.toLowerCase()}`
+		: `login:${clientIp}`;
+	const rateLimit = checkRateLimit(rateLimitKey);
+
+	if (!rateLimit.allowed) {
+		return fail('rate_limited', 429, {
+			'Retry-After': String(rateLimit.retryAfterSeconds),
+		});
+	}
 
 	if (!identifier || !password) {
 		return fail('missing_fields', 400);
@@ -82,6 +106,8 @@ export const POST: APIRoute = async ({ request, locals, redirect }) => {
 				: rawCode;
 		return fail(code, 401);
 	}
+
+	resetRateLimit(rateLimitKey);
 
 	if (wantsJson) {
 		return new Response(JSON.stringify({ ok: true, redirectTo: '/dashboard' }), {
