@@ -75,8 +75,12 @@ export const POST: APIRoute = async ({ request, locals, redirect }) => {
 	});
 
 	if (error) {
-		const code = getLoginErrorCode(error.message);
-		return fail(code, code === 'inactive' ? 403 : 401);
+		const rawCode = getLoginErrorCode(error.message);
+		const code: LoginErrorCode =
+			rawCode === 'inactive' || rawCode === 'email_unconfirmed'
+				? 'invalid_credentials'
+				: rawCode;
+		return fail(code, 401);
 	}
 
 	if (wantsJson) {

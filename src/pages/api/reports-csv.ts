@@ -1,4 +1,5 @@
 import type { APIRoute } from 'astro';
+import { isValidDateParam, requireAdmin, sanitizeFilenamePart } from '../../lib/http';
 
 function csvEscape(value: unknown): string {
 	let str = String(value ?? '');
@@ -13,21 +14,13 @@ function csvEscape(value: unknown): string {
 }
 
 export const GET: APIRoute = async ({ url, locals }) => {
-	if (!locals.user) {
-		return new Response(JSON.stringify({ error: 'No autenticado.' }), {
-			status: 401,
-			headers: { 'Content-Type': 'application/json' },
-		});
-	}
-	if (locals.profile?.role !== 'admin') {
-		return new Response(JSON.stringify({ error: 'Se requiere rol de administrador.' }), {
-			status: 403,
-			headers: { 'Content-Type': 'application/json' },
-		});
-	}
+	const authError = requireAdmin(locals);
+	if (authError) return authError;
 
 	const from = url.searchParams.get('from')?.trim();
 	const to = url.searchParams.get('to')?.trim();
+	const safeFrom = isValidDateParam(from) ? from : null;
+	const safeTo = isValidDateParam(to) ? to : null;
 
 	let query = locals.supabase
 		.from('sales')
@@ -36,11 +29,11 @@ export const GET: APIRoute = async ({ url, locals }) => {
 		)
 		.order('created_at', { ascending: false });
 
-	if (from && /^\d{4}-\d{2}-\d{2}$/.test(from)) {
-		query = query.gte('created_at', `${from}T00:00:00`);
+	if (safeFrom) {
+		query = query.gte('created_at', `${safeFrom}T00:00:00`);
 	}
-	if (to && /^\d{4}-\d{2}-\d{2}$/.test(to)) {
-		query = query.lte('created_at', `${to}T23:59:59.999`);
+	if (safeTo) {
+		query = query.lte('created_at', `${safeTo}T23:59:59.999`);
 	}
 
 	const { data, error } = await query;
@@ -85,7 +78,7 @@ export const GET: APIRoute = async ({ url, locals }) => {
 	}
 
 	const csv = `\uFEFF${lines.join('\r\n')}`;
-	const filename = `kaja-ventas-${from || 'inicio'}-${to || 'hoy'}.csv`;
+	const filename = `kaja-ventas-${sanitizeFilenamePart(safeFrom, 'inicio')}-${sanitizeFilenamePart(safeTo, 'hoy')}.csv`;
 
 	return new Response(csv, {
 		status: 200,

@@ -1,6 +1,7 @@
 ---
 import AppLayout from '../layouts/AppLayout.astro';
 import { canUsePos } from '../lib/auth';
+import { formatDateTime } from '../lib/format';
 import { PAYMENT_METHODS, PAYMENT_METHOD_LABELS, formatCurrency, type PaymentMethod } from '../lib/catalog';
 
 const user = Astro.locals.user;
@@ -62,14 +63,6 @@ for (const s of sales) {
 		'Cajero';
 	cashiersMap.set(s.cashier_id, name);
 }
-
-const formatDateTime = (iso?: string) => {
-	if (!iso) return 'N/D';
-	return new Intl.DateTimeFormat('es-MX', {
-		dateStyle: 'short',
-		timeStyle: 'short',
-	}).format(new Date(iso));
-};
 ---
 
 <AppLayout title="Kaja+ | Ventas" pageTitle="Historial de ventas">
@@ -307,7 +300,13 @@ const formatDateTime = (iso?: string) => {
 
 		const fmtMoney = (n: number) =>
 			new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' }).format(n);
-		const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+		const esc = (s: unknown) =>
+			String(s ?? '')
+				.replace(/&/g, '&amp;')
+				.replace(/</g, '&lt;')
+				.replace(/>/g, '&gt;')
+				.replace(/"/g, '&quot;')
+				.replace(/'/g, '&#39;');
 		const ticketEl = document.getElementById('printable-ticket');
 
 		document.querySelectorAll<HTMLButtonElement>('[data-reprint-btn]').forEach((btn) => {
@@ -323,7 +322,7 @@ const formatDateTime = (iso?: string) => {
 				ticketEl.innerHTML = `
 					<div style="text-align:center;margin-bottom:8px;">
 						<div style="font-size:16px;font-weight:700;">Kaja+</div>
-						<div>Reimpresión · Folio #${sale.folio}</div>
+						<div>Reimpresión · Folio #${esc(sale.folio)}</div>
 						<div>${dateStr}</div>
 						<div>Atendió: ${esc(sale.cashier || 'Cajero')}</div>
 						${sale.status === 'cancelada' ? '<div style="font-weight:700;margin-top:4px;">*** CANCELADA ***</div>' : ''}
@@ -332,7 +331,7 @@ const formatDateTime = (iso?: string) => {
 					${items
 						.map(
 							(i: { quantity: number; product_name: string; line_total: number }) =>
-								`<div style="display:flex;justify-content:space-between;gap:8px;margin-bottom:4px;"><span>${i.quantity} x ${esc(i.product_name)}</span><span>${fmtMoney(Number(i.line_total))}</span></div>`
+								`<div style="display:flex;justify-content:space-between;gap:8px;margin-bottom:4px;"><span>${esc(i.quantity)} x ${esc(i.product_name)}</span><span>${fmtMoney(Number(i.line_total))}</span></div>`
 						)
 						.join('')}
 					<hr style="border:none;border-top:1px dashed #64748b;margin:8px 0;" />

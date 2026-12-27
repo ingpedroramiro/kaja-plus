@@ -1,6 +1,7 @@
 ---
 import AppLayout from '../layouts/AppLayout.astro';
 import { canUsePos } from '../lib/auth';
+import { safeJsonForScript } from '../lib/http';
 import {
 	PAYMENT_METHODS,
 	PAYMENT_METHOD_LABELS,
@@ -51,7 +52,7 @@ interface PosProduct {
 
 const products = (productsRes.data ?? []) as unknown as PosProduct[];
 const categories = categoriesRes.data ?? [];
-const serializedProducts = JSON.stringify(
+const serializedProducts = safeJsonForScript(
 	products.map((p) => ({
 		id: p.id,
 		category_id: p.category_id,
@@ -416,7 +417,7 @@ const serializedProducts = JSON.stringify(
 	></div>
 
 	<script id="pos-products-data" type="application/json" set:html={serializedProducts}></script>
-	<script id="pos-cashier-data" type="application/json" set:html={JSON.stringify(cashierName)}></script>
+	<script id="pos-cashier-data" type="application/json" set:html={safeJsonForScript(cashierName)}></script>
 
 	<script>
 		interface PosProduct {
@@ -777,14 +778,19 @@ const serializedProducts = JSON.stringify(
 				timeStyle: 'short',
 			}).format(new Date(sale.created_at));
 
-			const escapeHtml = (str: string) =>
-				str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+			const escapeHtml = (value: unknown) =>
+				String(value ?? '')
+					.replace(/&/g, '&amp;')
+					.replace(/</g, '&lt;')
+					.replace(/>/g, '&gt;')
+					.replace(/"/g, '&quot;')
+					.replace(/'/g, '&#39;');
 
 			const rows = items
 				.map(
 					(i) => `
 					<div style="display:flex;justify-content:space-between;gap:8px;margin-bottom:4px;">
-						<span>${fmtQty(Number(i.quantity))} x ${escapeHtml(i.product_name)}</span>
+						<span>${escapeHtml(fmtQty(Number(i.quantity)))} x ${escapeHtml(i.product_name)}</span>
 						<span>${fmtMoney(Number(i.line_total))}</span>
 					</div>`
 				)
@@ -794,7 +800,7 @@ const serializedProducts = JSON.stringify(
 				<div style="text-align:center;margin-bottom:8px;">
 					<div style="font-size:16px;font-weight:700;">Kaja+</div>
 					<div>Comprobante de venta</div>
-					<div>Folio #${sale.folio}</div>
+					<div>Folio #${escapeHtml(sale.folio)}</div>
 					<div>${dateStr}</div>
 					<div>Atendió: ${escapeHtml(cashierName)}</div>
 				</div>

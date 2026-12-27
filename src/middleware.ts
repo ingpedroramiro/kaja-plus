@@ -15,6 +15,7 @@ const PROTECTED_PREFIXES = [
 ];
 const ADMIN_PREFIXES = ['/admin', '/api/admin', '/reportes', '/api/reports-csv'];
 const CSRF_PROTECTED_PREFIXES = [
+	'/api/auth/logout',
 	'/api/admin',
 	'/api/categories',
 	'/api/products',
@@ -24,6 +25,10 @@ const CSRF_PROTECTED_PREFIXES = [
 	'/api/deliveries',
 ];
 const UNSAFE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+
+function matchesPrefix(pathname: string, prefix: string): boolean {
+	return pathname === prefix || pathname.startsWith(`${prefix}/`);
+}
 
 function isCrossOriginRequest(request: Request, expectedOrigin: string): boolean {
 	const secFetchSite = request.headers.get('sec-fetch-site');
@@ -39,9 +44,11 @@ function isCrossOriginRequest(request: Request, expectedOrigin: string): boolean
 
 export const onRequest = defineMiddleware(
 	async ({ request, cookies, locals, url, redirect }, next) => {
+		const normalizedPath = url.pathname.replace(/\/+/g, '/');
+
 		// Defensa CSRF adicional para mutaciones JSON (security.checkOrigin de Astro no las cubre).
-		const needsCsrfCheck = CSRF_PROTECTED_PREFIXES.some(
-			(prefix) => url.pathname === prefix || url.pathname.startsWith(`${prefix}/`)
+		const needsCsrfCheck = CSRF_PROTECTED_PREFIXES.some((prefix) =>
+			matchesPrefix(normalizedPath, prefix)
 		);
 		if (
 			needsCsrfCheck &&
@@ -81,11 +88,6 @@ export const onRequest = defineMiddleware(
 			if (!userError && user) {
 				locals.user = user;
 
-				const {
-					data: { session },
-				} = await supabase.auth.getSession();
-				locals.session = session ?? null;
-
 				const { data: profile } = await supabase
 					.from('profiles')
 					.select('id, email, full_name, username, role, is_active, created_at, updated_at')
@@ -94,7 +96,7 @@ export const onRequest = defineMiddleware(
 
 				if (profile && profile.is_active === false) {
 					await supabase.auth.signOut();
-					if (url.pathname.startsWith('/api/')) {
+					if (normalizedPath.startsWith('/api/')) {
 						return new Response(
 							JSON.stringify({
 								error: 'Tu cuenta está desactivada. Contacta al administrador.',
@@ -112,21 +114,16 @@ export const onRequest = defineMiddleware(
 			}
 		}
 
-		const isProtected = PROTECTED_PREFIXES.some(
-			(prefix) => url.pathname === prefix || url.pathname.startsWith(`${prefix}/`)
+		const isProtected = PROTECTED_PREFIXES.some((prefix) =>
+			matchesPrefix(normalizedPath, prefix)
+		);
+		const isAdminRoute = ADMIN_PREFIXES.some((prefix) =>
+			matchesPrefix(normalizedPath, prefix)
 		);
 
-		if (isProtected && !locals.user) {
-			return redirect('/login', 302);
-		}
-
-		const isAdminRoute = ADMIN_PREFIXES.some(
-			(prefix) => url.pathname === prefix || url.pathname.startsWith(`${prefix}/`)
-		);
-
-		if (isAdminRoute) {
+		if (isProtected || isAdminRoute) {
 			if (!locals.user) {
-				if (url.pathname.startsWith('/api/')) {
+				if (normalizedPath.startsWith('/api/')) {
 					return new Response(JSON.stringify({ error: 'No autenticado.' }), {
 						status: 401,
 						headers: { 'Content-Type': 'application/json' },
@@ -134,21 +131,42 @@ export const onRequest = defineMiddleware(
 				}
 				return redirect('/login', 302);
 			}
-			if (locals.profile?.role !== 'admin') {
-				if (url.pathname.startsWith('/api/')) {
+
+			if (!locals.profile || locals.profile.is_active === false) {
+				if (normalizedPath.startsWith('/api/')) {
 					return new Response(
-						JSON.stringify({ error: 'Se requiere rol de administrador.' }),
+						JSON.stringify({
+							error: 'Tu cuenta no está activa o no tiene un perfil válido.',
+						}),
 						{
 							status: 403,
 							headers: { 'Content-Type': 'application/json' },
 						}
 					);
 				}
-				return redirect('/dashboard', 302);
+				return redirect('/login?error=inactive', 302);
 			}
 		}
 
-		if (url.pathname === '/login' && locals.user) {
+		if (isAdminRoute && locals.profile?.role !== 'admin') {
+			if (normalizedPath.startsWith('/api/')) {
+				return new Response(
+					JSON.stringify({ error: 'Se requiere rol de administrador.' }),
+					{
+						status: 403,
+						headers: { 'Content-Type': 'application/json' },
+					}
+				);
+			}
+			return redirect('/dashboard', 302);
+		}
+
+		if (
+			normalizedPath === '/login' &&
+			locals.user &&
+			locals.profile &&
+			locals.profile.is_active !== false
+		) {
 			return redirect('/dashboard', 302);
 		}
 
