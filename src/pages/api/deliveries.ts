@@ -2,6 +2,13 @@ import type { APIRoute } from 'astro';
 import { json, requireAuth, requireRole } from '../../lib/http';
 
 const ALLOWED_STATUSES = new Set(['pendiente', 'en_camino', 'entregado', 'cancelado']);
+const STATUS_LABELS: Record<string, string> = {
+	pendiente: 'Pendiente',
+	en_camino: 'En camino',
+	entregado: 'Entregado',
+	cancelado: 'Cancelado',
+};
+const formatStatus = (value: string) => STATUS_LABELS[value] ?? value;
 const ALLOWED_TRANSITIONS: Record<string, string[]> = {
 	pendiente: ['en_camino', 'cancelado'],
 	en_camino: ['entregado', 'cancelado'],
@@ -10,6 +17,14 @@ const ALLOWED_TRANSITIONS: Record<string, string[]> = {
 };
 const COLUMNS =
 	'id, sale_id, customer_name, customer_phone, address, notes, assigned_to, status, delivered_at, created_at, updated_at, driver:assigned_to(id, full_name, username, email), sales(id, folio, total)';
+
+async function validateActiveDriver(
+	supabase: App.Locals['supabase'],
+	driverId: string
+): Promise<boolean> {
+	const { data: drivers, error } = await supabase.rpc('list_active_drivers');
+	return !error && Array.isArray(drivers) && drivers.some((d) => d.id === driverId);
+}
 
 export const GET: APIRoute = async ({ locals }) => {
 	const authErr = requireAuth(locals);
@@ -54,13 +69,8 @@ export const POST: APIRoute = async ({ request, locals }) => {
 	if (!address) return json({ error: 'La dirección de entrega es obligatoria.' }, 400);
 
 	if (assignedTo) {
-		const { data: driver } = await locals.supabase
-			.from('profiles')
-			.select('id, role, is_active')
-			.eq('id', assignedTo)
-			.maybeSingle();
-
-		if (!driver || driver.role !== 'repartidor' || driver.is_active !== true) {
+		const isValidDriver = await validateActiveDriver(locals.supabase, assignedTo);
+		if (!isValidDriver) {
 			return json({ error: 'El repartidor seleccionado no es válido o no está activo.' }, 400);
 		}
 	}
@@ -138,25 +148,42 @@ export const PATCH: APIRoute = async ({ request, locals }) => {
 		}
 		if (status !== current.status && !ALLOWED_TRANSITIONS[current.status]?.includes(status)) {
 			return json(
-				{ error: `No se puede cambiar una entrega de "${current.status}" a "${status}".` },
+				{
+					error: `No se puede cambiar una entrega de "${formatStatus(current.status)}" a "${formatStatus(status)}".`,
+				},
 				400
 			);
 		}
 		updates.status = status;
-		if (status === 'entregado') updates.delivered_at = new Date().toISOString();
+		if (status === 'entregado' && current.status !== 'entregado') {
+			updates.delivered_at = new Date().toISOString();
+		}
 	} else if (role === 'admin' || role === 'almacen') {
 		if (status !== undefined) {
 			if (status !== current.status && !ALLOWED_TRANSITIONS[current.status]?.includes(status)) {
 				return json(
-					{ error: `Transición de estado inválida: "${current.status}" → "${status}".` },
+					{
+						error: `Transición de estado inválida: "${formatStatus(current.status)}" → "${formatStatus(status)}".`,
+					},
 					400
 				);
 			}
 			updates.status = status;
-			updates.delivered_at = status === 'entregado' ? new Date().toISOString() : null;
+			if (status === 'entregado' && current.status !== 'entregado') {
+				updates.delivered_at = new Date().toISOString();
+			} else if (status !== 'entregado' && current.status === 'entregado') {
+				updates.delivered_at = null;
+			}
 		}
 		if (body?.assigned_to !== undefined) {
-			updates.assigned_to = body.assigned_to ? String(body.assigned_to).trim() : null;
+			const nextAssignedTo = body.assigned_to ? String(body.assigned_to).trim() : null;
+			if (nextAssignedTo) {
+				const isValidDriver = await validateActiveDriver(locals.supabase, nextAssignedTo);
+				if (!isValidDriver) {
+					return json({ error: 'El repartidor seleccionado no es válido o no está activo.' }, 400);
+				}
+			}
+			updates.assigned_to = nextAssignedTo;
 		}
 		if (body?.notes !== undefined) {
 			updates.notes = body.notes ? String(body.notes).trim().slice(0, 400) : null;

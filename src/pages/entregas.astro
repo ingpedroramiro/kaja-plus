@@ -24,12 +24,7 @@ const [deliveriesRes, driversRes, salesRes] = await Promise.all([
 		.order('created_at', { ascending: false })
 		.limit(100),
 	canAssign
-		? Astro.locals.supabase
-				.from('profiles')
-				.select('id, full_name, username, email')
-				.eq('role', 'repartidor')
-				.eq('is_active', true)
-				.order('full_name', { ascending: true })
+		? Astro.locals.supabase.rpc('list_active_drivers')
 		: Promise.resolve({ data: [] }),
 	canCreate
 		? Astro.locals.supabase
@@ -107,9 +102,11 @@ const statusClass: Record<DeliveryRow['status'], string> = {
 
 	{deliveriesRes.error && (
 		<div class="mb-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
-			No se pudieron cargar las entregas desde Supabase.
+			No se pudieron cargar las entregas. Intenta recargar la página.
 		</div>
 	)}
+
+	<div id="driver-error-banner" role="alert" class="mb-5 hidden rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-800"></div>
 
 	<!-- KPIs -->
 	<section class="mb-6 grid gap-4 sm:grid-cols-3">
@@ -401,11 +398,25 @@ const statusClass: Record<DeliveryRow['status'], string> = {
 			window.location.reload();
 		});
 
+		const ALLOWED_TRANSITIONS: Record<string, string[]> = {
+			pendiente: ['en_camino', 'cancelado'],
+			en_camino: ['entregado', 'cancelado'],
+			entregado: [],
+			cancelado: [],
+		};
+
 		document.querySelectorAll<HTMLButtonElement>('[data-manage-btn]').forEach((btn) => {
 			btn.addEventListener('click', () => {
+				const currentStatus = btn.dataset.status ?? 'pendiente';
+				const allowed = new Set([currentStatus, ...(ALLOWED_TRANSITIONS[currentStatus] ?? [])]);
+				const statusSelect = document.getElementById('m-status') as HTMLSelectElement;
+				Array.from(statusSelect.options).forEach((opt) => {
+					opt.disabled = !allowed.has(opt.value);
+				});
 				(document.getElementById('m-id') as HTMLInputElement).value = btn.dataset.id ?? '';
 				(document.getElementById('m-driver') as HTMLSelectElement).value = btn.dataset.driver ?? '';
-				(document.getElementById('m-status') as HTMLSelectElement).value = btn.dataset.status ?? 'pendiente';
+				statusSelect.value = currentStatus;
+				document.getElementById('m-error')?.classList.add('hidden');
 				const title = document.getElementById('m-title');
 				if (title) title.textContent = `Entrega: ${btn.dataset.name ?? ''}`;
 				open('manage-modal');
@@ -437,20 +448,36 @@ const statusClass: Record<DeliveryRow['status'], string> = {
 		});
 
 		// Botones rápidos para repartidor
+		const driverErrorBanner = document.getElementById('driver-error-banner');
 		document.querySelectorAll<HTMLButtonElement>('[data-driver-status]').forEach((btn) => {
 			btn.addEventListener('click', async () => {
 				btn.disabled = true;
-				const res = await fetch('/api/deliveries', {
-					method: 'PATCH',
-					headers: { 'Content-Type': 'application/json' },
-					body: JSON.stringify({
-						id: btn.dataset.id,
-						status: btn.dataset.driverStatus,
-					}),
-				});
-				if (res.ok) {
-					window.location.reload();
-				} else {
+				driverErrorBanner?.classList.add('hidden');
+				try {
+					const res = await fetch('/api/deliveries', {
+						method: 'PATCH',
+						headers: { 'Content-Type': 'application/json' },
+						body: JSON.stringify({
+							id: btn.dataset.id,
+							status: btn.dataset.driverStatus,
+						}),
+					});
+					const payload = await res.json().catch(() => ({}));
+					if (res.ok) {
+						window.location.reload();
+						return;
+					}
+					if (driverErrorBanner) {
+						driverErrorBanner.textContent =
+							payload?.error || 'No se pudo actualizar el estado de la entrega.';
+						driverErrorBanner.classList.remove('hidden');
+					}
+				} catch {
+					if (driverErrorBanner) {
+						driverErrorBanner.textContent = 'Error de conexión al actualizar la entrega.';
+						driverErrorBanner.classList.remove('hidden');
+					}
+				} finally {
 					btn.disabled = false;
 				}
 			});
