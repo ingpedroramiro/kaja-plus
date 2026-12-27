@@ -69,3 +69,29 @@ export function isValidUnit(unit: string): unit is ProductUnit {
 export function isLowStock(product: Pick<Product, 'stock' | 'min_stock' | 'is_active'>): boolean {
 	return product.is_active && Number(product.stock) <= Number(product.min_stock);
 }
+
+export const MOVEMENT_TYPES = [
+	'entrada',
+	'salida',
+	'ajuste',
+	'merma',
+	'venta',
+	'cancelacion',
+] as const;
+export type MovementType = (typeof MOVEMENT_TYPES)[number];
+
+export const MANUAL_MOVEMENT_TYPES = ['entrada', 'salida', 'ajuste', 'merma'] as const;
+export type ManualMovementType = (typeof MANUAL_MOVEMENT_TYPES)[number];
+
+export const MOVEMENT_TYPE_LABELS: Record<MovementType, string> = {
+	entrada: 'Entrada',
+	salida: 'Salida',
+	ajuste: 'Ajuste',
+	merma: 'Merma',
+	venta: 'Venta',
+	cancelacion: 'Cancelación',
+};
+
+export function isManualMovementType(value: string): value is ManualMovementType {
+	return (MANUAL_MOVEMENT_TYPES as readonly string[]).includes(value);
+}

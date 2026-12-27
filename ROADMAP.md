@@ -84,7 +84,7 @@ Cada fase desbloquea la siguiente y se puede ir marcando conforme se completa y 
 **Objetivo:** Tener trazabilidad completa de cada entrada, salida, ajuste o merma.
 
 ### Base de datos (Supabase)
-- [ ] Tabla `public.stock_movements`:
+- [x] Tabla `public.stock_movements`:
   - `id uuid primary key default gen_random_uuid()`
   - `product_id uuid not null references public.products(id)`
   - `type text not null check (type in ('entrada', 'salida', 'ajuste', 'merma', 'venta', 'cancelacion'))`
@@ -95,10 +95,10 @@ Cada fase desbloquea la siguiente y se puede ir marcando conforme se completa y 
   - `reference_id uuid` (opcional: venta o pedido)
   - `created_by uuid not null references public.profiles(id)`
   - `created_at timestamptz not null default now()`
-- [ ] Función RPC transaccional `private` / segura para registrar movimiento y actualizar `products.stock` atómicamente (evitando condiciones de carrera).
+- [x] Función RPC transaccional `private` / segura para registrar movimiento y actualizar `products.stock` atómicamente (evitando condiciones de carrera).
 
 ### UI y API
-- [ ] `src/pages/inventario.astro`:
+- [x] `src/pages/inventario.astro`:
   - Lista de stock actual con filtro de **stock bajo**.
   - Modal **Registrar movimiento** (entrada, salida, ajuste, merma) con motivo obligatorio.
   - Historial filtrable por producto, tipo y rango de fechas.
