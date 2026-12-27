@@ -1,0 +1,47 @@
+﻿Paleta 04 — Azul Cobalto + Ámbar Oro
+============================================================
+Carpeta: paleta-04-azul-cobalto-ambar-oro
+
+PARAMETROS DE COLOR (extraidos de los archivos PNG)
+------------------------------------------------------------
+1. Primario — Azul Cobalto
+   HEX: #1E3EAA
+   RGB: rgb(30, 62, 170)
+   HSL: hsl(226, 70%, 39%)
+   Uso: Logotipo principal, texto sobre fondo claro, fondo de icono oscuro
+
+2. Acento — Ámbar Oro
+   HEX: #F49C0D
+   RGB: rgb(244, 156, 13)
+   HSL: hsl(37, 91%, 50%)
+   Uso: Simbolo "+", detalles y elementos destacados
+
+3. Superficie clara — Fondo Claro (Icono)
+   HEX: #F6F8F8
+   RGB: rgb(246, 248, 248)
+   HSL: hsl(180, 12%, 97%)
+   Uso: Fondo de la variante de icono claro
+
+4. Blanco — Blanco (Tema Oscuro)
+   HEX: #FFFFFF
+   RGB: rgb(255, 255, 255)
+   HSL: hsl(0, 0%, 100%)
+   Uso: Logotipo, monograma y simbolo "+" en tema oscuro
+
+VARIABLES CSS
+------------------------------------------------------------
+:root {
+  --color-primary: #1E3EAA;
+  --color-accent: #F49C0D;
+  --color-surface-light: #F6F8F8;
+  --color-text-on-dark: #FFFFFF;
+}
+
+ARCHIVOS INCLUIDOS
+------------------------------------------------------------
+- logo-principal-tema-claro.png  -> Logo completo "Kaja+" para fondos claros
+- logo-principal-tema-oscuro.png -> Logo completo "Kaja+" para fondos oscuros
+- icono-app-oscuro.png           -> Icono de app "K+" con fondo primario oscuro
+- icono-app-claro.png            -> Icono de app "K+" con fondo claro
+- monograma-tema-claro.png       -> Monograma "K+" para fondos claros
+- monograma-tema-oscuro.png      -> Monograma "K+" para fondos oscuros

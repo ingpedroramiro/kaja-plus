@@ -1,0 +1,141 @@
+PALETAS DE COLORES — KAJA+
+============================================================
+Resumen consolidado de todas las paletas oficiales de Kaja+
+y sus rutas de archivos dentro de /public/logos/.
+Listo para usar como contexto en futuros prompts.
+
+
+TABLA RESUMEN
+------------------------------------------------------------
+ID        | Nombre                           | Primario | Acento  | Superficie clara | Blanco
+----------|----------------------------------|----------|---------|------------------|--------
+paleta-00 | Azul Noche + Cian                | #0F1729  | #0FA1E4 | #F6F8F8          | #FFFFFF
+paleta-01 | Azul Confianza + Naranja Energía | #0F1629  | #FE6700 | #F6F8F8          | #FFFFFF
+paleta-02 | Verde Inventario + Esmeralda     | #11221D  | #14B37D | #F6F8F8          | #FFFFFF
+paleta-03 | Violeta Tech + Coral Vibrante    | #2C1161  | #F33C5D | #F6F8F8          | #FFFFFF
+paleta-04 | Azul Cobalto + Ámbar Oro         | #1E3EAA  | #F49C0D | #F6F8F8          | #FFFFFF
+
+
+============================================================
+PALETA 00 — Azul Noche + Cian
+============================================================
+Carpeta: /public/logos/paleta-00-azul-noche-cian/
+Primario (Azul Noche):       #0F1729 | rgb(15, 23, 41)   | hsl(222, 46%, 11%)
+Acento (Cian Eléctrico):     #0FA1E4 | rgb(15, 161, 228) | hsl(199, 88%, 48%)
+Superficie clara:            #F6F8F8 | rgb(246, 248, 248)| hsl(180, 12%, 97%)
+Blanco (tema oscuro):        #FFFFFF | rgb(255, 255, 255)| hsl(0, 0%, 100%)
+Archivos:
+- /logos/paleta-00-azul-noche-cian/logo-principal-tema-claro.png
+- /logos/paleta-00-azul-noche-cian/logo-principal-tema-oscuro.png
+- /logos/paleta-00-azul-noche-cian/icono-app-oscuro.png
+- /logos/paleta-00-azul-noche-cian/icono-app-claro.png
+- /logos/paleta-00-azul-noche-cian/monograma-tema-claro.png
+- /logos/paleta-00-azul-noche-cian/monograma-tema-oscuro.png
+
+
+============================================================
+PALETA 01 — Azul Confianza + Naranja Energía
+============================================================
+Carpeta: /public/logos/paleta-01-azul-confianza-naranja-energia/
+Primario (Azul Confianza):   #0F1629 | rgb(15, 22, 41)   | hsl(224, 46%, 11%)
+Acento (Naranja Energía):    #FE6700 | rgb(254, 103, 0)  | hsl(24, 100%, 50%)
+Superficie clara:            #F6F8F8 | rgb(246, 248, 248)| hsl(180, 12%, 97%)
+Blanco (tema oscuro):        #FFFFFF | rgb(255, 255, 255)| hsl(0, 0%, 100%)
+Archivos:
+- /logos/paleta-01-azul-confianza-naranja-energia/logo-principal-tema-claro.png
+- /logos/paleta-01-azul-confianza-naranja-energia/logo-principal-tema-oscuro.png
+- /logos/paleta-01-azul-confianza-naranja-energia/icono-app-oscuro.png
+- /logos/paleta-01-azul-confianza-naranja-energia/icono-app-claro.png
+- /logos/paleta-01-azul-confianza-naranja-energia/monograma-tema-claro.png
+- /logos/paleta-01-azul-confianza-naranja-energia/monograma-tema-oscuro.png
+
+
+============================================================
+PALETA 02 — Verde Inventario + Esmeralda
+============================================================
+Carpeta: /public/logos/paleta-02-verde-inventario-esmeralda/
+Primario (Verde Inventario): #11221D | rgb(17, 34, 29)   | hsl(162, 33%, 10%)
+Acento (Esmeralda):          #14B37D | rgb(20, 179, 125) | hsl(160, 80%, 39%)
+Superficie clara:            #F6F8F8 | rgb(246, 248, 248)| hsl(180, 12%, 97%)
+Blanco (tema oscuro):        #FFFFFF | rgb(255, 255, 255)| hsl(0, 0%, 100%)
+Archivos:
+- /logos/paleta-02-verde-inventario-esmeralda/logo-principal-tema-claro.png
+- /logos/paleta-02-verde-inventario-esmeralda/logo-principal-tema-oscuro.png
+- /logos/paleta-02-verde-inventario-esmeralda/icono-app-oscuro.png
+- /logos/paleta-02-verde-inventario-esmeralda/icono-app-claro.png
+- /logos/paleta-02-verde-inventario-esmeralda/monograma-tema-claro.png
+- /logos/paleta-02-verde-inventario-esmeralda/monograma-tema-oscuro.png
+
+
+============================================================
+PALETA 03 — Violeta Tech + Coral Vibrante
+============================================================
+Carpeta: /public/logos/paleta-03-violeta-tech-coral-vibrante/
+Primario (Violeta Tech):     #2C1161 | rgb(44, 17, 97)   | hsl(260, 70%, 22%)
+Acento (Coral Vibrante):     #F33C5D | rgb(243, 60, 93)  | hsl(349, 88%, 59%)
+Superficie clara:            #F6F8F8 | rgb(246, 248, 248)| hsl(180, 12%, 97%)
+Blanco (tema oscuro):        #FFFFFF | rgb(255, 255, 255)| hsl(0, 0%, 100%)
+Archivos:
+- /logos/paleta-03-violeta-tech-coral-vibrante/logo-principal-tema-claro.png
+- /logos/paleta-03-violeta-tech-coral-vibrante/logo-principal-tema-oscuro.png
+- /logos/paleta-03-violeta-tech-coral-vibrante/icono-app-oscuro.png
+- /logos/paleta-03-violeta-tech-coral-vibrante/icono-app-claro.png
+- /logos/paleta-03-violeta-tech-coral-vibrante/monograma-tema-claro.png
+- /logos/paleta-03-violeta-tech-coral-vibrante/monograma-tema-oscuro.png
+
+
+============================================================
+PALETA 04 — Azul Cobalto + Ámbar Oro
+============================================================
+Carpeta: /public/logos/paleta-04-azul-cobalto-ambar-oro/
+Primario (Azul Cobalto):     #1E3EAA | rgb(30, 62, 170)  | hsl(226, 70%, 39%)
+Acento (Ámbar Oro):          #F49C0D | rgb(244, 156, 13) | hsl(37, 91%, 50%)
+Superficie clara:            #F6F8F8 | rgb(246, 248, 248)| hsl(180, 12%, 97%)
+Blanco (tema oscuro):        #FFFFFF | rgb(255, 255, 255)| hsl(0, 0%, 100%)
+Archivos:
+- /logos/paleta-04-azul-cobalto-ambar-oro/logo-principal-tema-claro.png
+- /logos/paleta-04-azul-cobalto-ambar-oro/logo-principal-tema-oscuro.png
+- /logos/paleta-04-azul-cobalto-ambar-oro/icono-app-oscuro.png
+- /logos/paleta-04-azul-cobalto-ambar-oro/icono-app-claro.png
+- /logos/paleta-04-azul-cobalto-ambar-oro/monograma-tema-claro.png
+- /logos/paleta-04-azul-cobalto-ambar-oro/monograma-tema-oscuro.png
+
+
+============================================================
+VARIABLES CSS (listo para copiar/pegar o alternar temas)
+============================================================
+:root,
+[data-palette="paleta-00"] {
+  --color-primary: #0F1729;
+  --color-accent: #0FA1E4;
+  --color-surface-light: #F6F8F8;
+  --color-text-on-dark: #FFFFFF;
+}
+
+[data-palette="paleta-01"] {
+  --color-primary: #0F1629;
+  --color-accent: #FE6700;
+  --color-surface-light: #F6F8F8;
+  --color-text-on-dark: #FFFFFF;
+}
+
+[data-palette="paleta-02"] {
+  --color-primary: #11221D;
+  --color-accent: #14B37D;
+  --color-surface-light: #F6F8F8;
+  --color-text-on-dark: #FFFFFF;
+}
+
+[data-palette="paleta-03"] {
+  --color-primary: #2C1161;
+  --color-accent: #F33C5D;
+  --color-surface-light: #F6F8F8;
+  --color-text-on-dark: #FFFFFF;
+}
+
+[data-palette="paleta-04"] {
+  --color-primary: #1E3EAA;
+  --color-accent: #F49C0D;
+  --color-surface-light: #F6F8F8;
+  --color-text-on-dark: #FFFFFF;
+}

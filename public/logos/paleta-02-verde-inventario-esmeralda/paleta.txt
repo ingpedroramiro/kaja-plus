@@ -1,0 +1,47 @@
+﻿Paleta 02 — Verde Inventario + Esmeralda
+============================================================
+Carpeta: paleta-02-verde-inventario-esmeralda
+
+PARAMETROS DE COLOR (extraidos de los archivos PNG)
+------------------------------------------------------------
+1. Primario — Verde Inventario
+   HEX: #11221D
+   RGB: rgb(17, 34, 29)
+   HSL: hsl(162, 33%, 10%)
+   Uso: Logotipo principal, texto sobre fondo claro, fondo de icono oscuro
+
+2. Acento — Esmeralda
+   HEX: #14B37D
+   RGB: rgb(20, 179, 125)
+   HSL: hsl(160, 80%, 39%)
+   Uso: Simbolo "+", detalles y elementos destacados
+
+3. Superficie clara — Fondo Claro (Icono)
+   HEX: #F6F8F8
+   RGB: rgb(246, 248, 248)
+   HSL: hsl(180, 12%, 97%)
+   Uso: Fondo de la variante de icono claro
+
+4. Blanco — Blanco (Tema Oscuro)
+   HEX: #FFFFFF
+   RGB: rgb(255, 255, 255)
+   HSL: hsl(0, 0%, 100%)
+   Uso: Logotipo, monograma y simbolo "+" en tema oscuro
+
+VARIABLES CSS
+------------------------------------------------------------
+:root {
+  --color-primary: #11221D;
+  --color-accent: #14B37D;
+  --color-surface-light: #F6F8F8;
+  --color-text-on-dark: #FFFFFF;
+}
+
+ARCHIVOS INCLUIDOS
+------------------------------------------------------------
+- logo-principal-tema-claro.png  -> Logo completo "Kaja+" para fondos claros
+- logo-principal-tema-oscuro.png -> Logo completo "Kaja+" para fondos oscuros
+- icono-app-oscuro.png           -> Icono de app "K+" con fondo primario oscuro
+- icono-app-claro.png            -> Icono de app "K+" con fondo claro
+- monograma-tema-claro.png       -> Monograma "K+" para fondos claros
+- monograma-tema-oscuro.png      -> Monograma "K+" para fondos oscuros
