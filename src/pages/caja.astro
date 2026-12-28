@@ -348,7 +348,26 @@ const closedRegisters = registers.filter(
 							<span class="text-slate-700">Transf.: {formatCurrency(transferSalesTotal)}</span>
 						</div>
 					</div>
-					<div class="overflow-x-auto">
+					<div class="divide-y divide-slate-100 md:hidden">
+						{nonCashPayments.map((p) => (
+							<div class="space-y-1.5 p-4 text-xs">
+								<div class="flex items-center justify-between gap-2">
+									<a href={`/ventas?folio=${encodeURIComponent(String(p.folio))}`} class="font-mono font-bold text-kaja-primary hover:underline">
+										#{p.folio}
+									</a>
+									<span class="font-mono text-sm font-bold tabular-nums text-slate-900">{formatCurrency(p.amount)}</span>
+								</div>
+								<div class="flex items-center justify-between gap-2 text-slate-500">
+									<span class="font-medium text-slate-700">
+										{p.method === 'tarjeta' ? 'Tarjeta' : p.method === 'transferencia' ? 'Transferencia' : p.method}
+									</span>
+									<span class="tabular-nums">{formatDateTime(p.created_at)}</span>
+								</div>
+								<p class="truncate font-mono text-slate-600">{p.reference || 'Sin referencia'}</p>
+							</div>
+						))}
+					</div>
+					<div class="hidden overflow-x-auto md:block">
 						<table class="min-w-full divide-y divide-slate-200 text-sm">
 							<thead class="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
 								<tr>
@@ -393,7 +412,30 @@ const closedRegisters = registers.filter(
 					<h2 class="text-base font-semibold text-slate-900">Movimientos manuales del turno</h2>
 				</div>
 				{movements.length > 0 ? (
-					<div class="overflow-x-auto">
+					<>
+					<div class="divide-y divide-slate-100 md:hidden">
+						{movements.map((m) => (
+							<div class="space-y-1.5 p-4 text-xs">
+								<div class="flex items-center justify-between gap-2">
+									<span
+										class={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+											m.type === 'ingreso'
+												? 'bg-emerald-50 text-emerald-700'
+												: 'bg-red-50 text-red-700'
+										}`}
+									>
+										{m.type === 'ingreso' ? 'Ingreso' : 'Retiro'}
+									</span>
+									<span class="font-mono text-sm font-bold tabular-nums text-slate-900">
+										{m.type === 'ingreso' ? '+' : '-'}{formatCurrency(m.amount)}
+									</span>
+								</div>
+								<p class="text-slate-700">{m.reason}</p>
+								<p class="tabular-nums text-slate-400">{formatDateTime(m.created_at)}</p>
+							</div>
+						))}
+					</div>
+					<div class="hidden overflow-x-auto md:block">
 						<table class="min-w-full divide-y divide-slate-200 text-sm">
 							<thead class="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
 								<tr>
@@ -429,6 +471,7 @@ const closedRegisters = registers.filter(
 							</tbody>
 						</table>
 					</div>
+					</>
 				) : (
 					<p class="px-5 py-8 text-center text-sm text-slate-500">
 						Sin ingresos ni retiros manuales en este turno.
@@ -459,7 +502,42 @@ const closedRegisters = registers.filter(
 					{otherOpenWithExpected.length} {otherOpenWithExpected.length === 1 ? 'abierto' : 'abiertos'}
 				</span>
 			</div>
-			<div class="overflow-x-auto">
+			<div class="divide-y divide-slate-100 md:hidden">
+				{otherOpenWithExpected.map((r) => (
+					<div class="space-y-2.5 p-4 text-xs">
+						<div class="flex items-center justify-between gap-2">
+							<p class="font-semibold text-slate-900">{r.ownerLabel}</p>
+							<span class="font-mono text-sm font-bold tabular-nums text-kaja-primary">
+								{formatCurrency(r.expectedAmount)}
+							</span>
+						</div>
+						<div class="flex items-center justify-between gap-2 text-slate-500">
+							<span class="tabular-nums">Abrió: {formatDateTime(r.opened_at)}</span>
+							<span class="font-mono tabular-nums">Fondo: {formatCurrency(r.opening_amount)}</span>
+						</div>
+						<div class="flex gap-2 pt-1">
+							<button
+								type="button"
+								data-mov-register={r.id}
+								data-mov-owner={r.ownerLabel}
+								class="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:border-kaja-primary hover:text-kaja-primary"
+							>
+								Ingreso / Retiro
+							</button>
+							<button
+								type="button"
+								data-close-register={r.id}
+								data-close-owner={r.ownerLabel}
+								data-close-expected={String(r.expectedAmount)}
+								class="flex-1 rounded-lg bg-kaja-accent px-3 py-2 text-xs font-bold text-slate-950 transition hover:bg-amber-400"
+							>
+								Cerrar turno
+							</button>
+						</div>
+					</div>
+				))}
+			</div>
+			<div class="hidden overflow-x-auto md:block">
 				<table class="min-w-full divide-y divide-slate-200 text-sm">
 					<thead class="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
 						<tr>
@@ -522,7 +600,79 @@ const closedRegisters = registers.filter(
 			</h2>
 		</div>
 		{closedRegisters.length > 0 ? (
-			<div class="overflow-x-auto">
+			<>
+			<div class="divide-y divide-slate-100 md:hidden">
+				{closedRegisters.map((r) => {
+					const diff = Number(r.difference ?? 0);
+					const ownerLabel = isAdmin ? getProfileLabel(r.opened_by_profile, 'Cajero') : '';
+					const closedByDifferent = isAdmin && r.closed_by && r.closed_by !== r.opened_by;
+					const closedByLabel = closedByDifferent
+						? getProfileLabel(r.closed_by_profile, 'Administrador')
+						: '';
+					return (
+						<article class="space-y-2.5 p-4 text-xs">
+							<div class="flex items-start justify-between gap-2">
+								<div class="min-w-0">
+									{isAdmin && <p class="font-semibold text-slate-900">{ownerLabel}</p>}
+									<p class="tabular-nums text-slate-500">Cierre: {formatDateTime(r.closed_at)}</p>
+									<p class="tabular-nums text-[11px] text-slate-400">Apertura: {formatDateTime(r.opened_at)}</p>
+								</div>
+								<span
+									class={`shrink-0 font-mono text-sm font-bold tabular-nums ${
+										diff === 0 ? 'text-emerald-700' : diff > 0 ? 'text-sky-700' : 'text-red-700'
+									}`}
+								>
+									{diff > 0 ? '+' : ''}{formatCurrency(diff)}
+								</span>
+							</div>
+							<div class="grid grid-cols-3 gap-2 rounded-xl bg-slate-50 p-2.5 text-center font-mono tabular-nums">
+								<div>
+									<p class="text-[10px] text-slate-400">Fondo</p>
+									<p class="font-semibold text-slate-700">{formatCurrency(r.opening_amount)}</p>
+								</div>
+								<div>
+									<p class="text-[10px] text-slate-400">Esperado</p>
+									<p class="font-semibold text-slate-700">{formatCurrency(r.expected_amount)}</p>
+								</div>
+								<div>
+									<p class="text-[10px] text-slate-400">Contado</p>
+									<p class="font-bold text-slate-900">{formatCurrency(r.counted_amount)}</p>
+								</div>
+							</div>
+							<div class="flex justify-end">
+								<button
+									type="button"
+									data-print-cut-z
+									data-cut={JSON.stringify({
+										kind: 'Z',
+										owner: isAdmin
+											? ownerLabel
+											: getProfileLabel(
+													{
+														full_name: profile?.full_name,
+														username: profile?.username,
+														email: profile?.email ?? user.email,
+													},
+													'Usuario'
+												),
+										closed_by: closedByDifferent ? closedByLabel : null,
+										opened_at: r.opened_at,
+										closed_at: r.closed_at,
+										opening_amount: Number(r.opening_amount ?? 0),
+										expected_amount: Number(r.expected_amount ?? 0),
+										counted_amount: Number(r.counted_amount ?? 0),
+										difference: diff,
+									})}
+									class="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:border-kaja-primary hover:text-kaja-primary"
+								>
+									Imprimir corte Z
+								</button>
+							</div>
+						</article>
+					);
+				})}
+			</div>
+			<div class="hidden overflow-x-auto md:block">
 				<table class="min-w-full divide-y divide-slate-200 text-sm">
 					<thead class="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
 						<tr>
@@ -617,6 +767,7 @@ const closedRegisters = registers.filter(
 					</tbody>
 				</table>
 			</div>
+			</>
 		) : (
 			<p class="px-5 py-8 text-center text-sm text-slate-500">
 				Aún no hay cortes de caja cerrados.
@@ -625,8 +776,8 @@ const closedRegisters = registers.filter(
 	</section>
 
 	<!-- Modal: Abrir turno -->
-	<div id="open-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[1px]">
-		<div class="w-full max-w-sm rounded-2xl bg-white p-6 shadow-xl">
+	<div id="open-modal" class="fixed inset-0 z-50 hidden items-end justify-center bg-slate-900/50 p-0 backdrop-blur-[1px] sm:items-center sm:p-4">
+		<div class="max-h-[90dvh] w-full max-w-sm overflow-y-auto rounded-t-2xl bg-white p-5 pb-safe shadow-xl sm:rounded-2xl sm:p-6">
 			<h2 class="text-lg font-bold text-slate-900">Abrir turno de caja</h2>
 			<form id="open-form" class="mt-4 space-y-4">
 				<div>
@@ -657,8 +808,8 @@ const closedRegisters = registers.filter(
 	</div>
 
 	<!-- Modal: Ingreso / Retiro -->
-	<div id="mov-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[1px]">
-		<div class="w-full max-w-sm rounded-2xl bg-white p-6 shadow-xl">
+	<div id="mov-modal" class="fixed inset-0 z-50 hidden items-end justify-center bg-slate-900/50 p-0 backdrop-blur-[1px] sm:items-center sm:p-4">
+		<div class="max-h-[90dvh] w-full max-w-sm overflow-y-auto rounded-t-2xl bg-white p-5 pb-safe shadow-xl sm:rounded-2xl sm:p-6">
 			<h2 class="text-lg font-bold text-slate-900">Movimiento de efectivo</h2>
 			<p id="mov-modal-subtitle" class="mt-1 text-xs text-slate-500">
 				Turno actual
@@ -694,8 +845,8 @@ const closedRegisters = registers.filter(
 	</div>
 
 	<!-- Modal: Cerrar turno -->
-	<div id="close-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[1px]">
-		<div class="w-full max-w-sm rounded-2xl bg-white p-6 shadow-xl">
+	<div id="close-modal" class="fixed inset-0 z-50 hidden items-end justify-center bg-slate-900/50 p-0 backdrop-blur-[1px] sm:items-center sm:p-4">
+		<div class="max-h-[90dvh] w-full max-w-sm overflow-y-auto rounded-t-2xl bg-white p-5 pb-safe shadow-xl sm:rounded-2xl sm:p-6">
 			<h2 class="text-lg font-bold text-slate-900">Cerrar turno de caja</h2>
 			<p id="close-modal-subtitle" class="mt-1 text-xs text-slate-500">
 				Turno actual

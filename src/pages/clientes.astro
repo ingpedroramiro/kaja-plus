@@ -130,38 +130,123 @@ const inactiveCount = Math.max(0, totalCustomersAll - activeCount);
 	</section>
 
 	<!-- Filtros en servidor -->
-	<form method="GET" action="/clientes" class="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-		<div class="flex flex-wrap items-center gap-2">
+	<form method="GET" action="/clientes" class="mb-4 flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+		<div class="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-center">
 			<input
 				type="search"
 				id="f-search"
 				name="q"
 				value={searchQuery}
 				placeholder="Buscar por nombre, teléfono o dirección..."
-				class="w-72 max-w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm focus:border-kaja-primary focus:outline-none focus:ring-2 focus:ring-kaja-primary/20"
+				class="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm focus:border-kaja-primary focus:outline-none focus:ring-2 focus:ring-kaja-primary/20 sm:w-72"
 			/>
-			<select id="f-status" name="status" aria-label="Filtrar por estado" class="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm">
+			<select id="f-status" name="status" aria-label="Filtrar por estado" class="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm sm:w-auto">
 				<option value="all" selected={statusParam === 'all'}>Todos los estados</option>
 				<option value="active" selected={statusParam === 'active'}>Activos</option>
 				<option value="inactive" selected={statusParam === 'inactive'}>Inactivos</option>
 			</select>
-			<button type="submit" class="rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800">
-				Filtrar
-			</button>
-			{hasActiveFilters && (
-				<a href="/clientes" class="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">
-					Limpiar
-				</a>
-			)}
+			<div class="flex items-center gap-2">
+				<button type="submit" class="flex-1 rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 sm:flex-none">
+					Filtrar
+				</button>
+				{hasActiveFilters && (
+					<a href="/clientes" class="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">
+						Limpiar
+					</a>
+				)}
+			</div>
 		</div>
 		<span id="customers-count" class="text-xs font-medium text-slate-500">
 			{totalFiltered} {totalFiltered === 1 ? 'cliente' : 'clientes'}
 		</span>
 	</form>
 
-	<!-- Tabla -->
+	<!-- Lista móvil + Tabla -->
 	<section class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
-		<div class="overflow-x-auto">
+		{customers.length > 0 && (
+			<div class="divide-y divide-slate-100 md:hidden">
+				{customers.map((c) => {
+					const phoneHref = sanitizePhoneHref(c.phone);
+					const waHref = sanitizeWhatsAppHref(c.phone, `Hola ${c.full_name}, `);
+					return (
+						<article class={`space-y-2.5 p-4 ${c.is_active ? '' : 'opacity-65'}`}>
+							<div class="flex items-start justify-between gap-2">
+								<div class="min-w-0">
+									<p class="truncate font-semibold text-slate-900">{c.full_name}</p>
+									{c.notes && <p class="truncate text-xs text-slate-400">{c.notes}</p>}
+								</div>
+								{c.is_active ? (
+									<span class="shrink-0 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">
+										Activo
+									</span>
+								) : (
+									<span class="shrink-0 rounded-full border border-slate-200 bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-600">
+										Inactivo
+									</span>
+								)}
+							</div>
+							<div class="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+								{phoneHref ? (
+									<a href={phoneHref} class="font-medium text-kaja-primary hover:underline">
+										{c.phone}
+									</a>
+								) : (
+									<span>{c.phone || 'Sin teléfono'}</span>
+								)}
+								{waHref && (
+									<a
+										href={waHref}
+										target="_blank"
+										rel="noopener noreferrer"
+										class="rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100"
+									>
+										WhatsApp
+									</a>
+								)}
+							</div>
+							{c.address && <p class="text-xs text-slate-600">{c.address}</p>}
+							<div class="flex flex-wrap gap-2 pt-1">
+								<button
+									type="button"
+									class="flex-1 rounded-lg border border-kaja-primary/30 bg-kaja-primary/5 px-3 py-2 text-xs font-semibold text-kaja-primary hover:bg-kaja-primary/10"
+									data-history-btn
+									data-id={c.id}
+									data-name={c.full_name}
+								>
+									Historial
+								</button>
+								<button
+									type="button"
+									class="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:border-kaja-primary hover:text-kaja-primary"
+									data-edit-btn
+									data-id={c.id}
+									data-name={c.full_name}
+									data-phone={c.phone ?? ''}
+									data-address={c.address ?? ''}
+									data-notes={c.notes ?? ''}
+								>
+									Editar
+								</button>
+								<button
+									type="button"
+									class={`rounded-lg border px-3 py-2 text-xs font-semibold transition ${
+										c.is_active
+											? 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
+											: 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+									}`}
+									data-toggle-btn
+									data-id={c.id}
+									data-active={c.is_active ? 'true' : 'false'}
+								>
+									{c.is_active ? 'Desactivar' : 'Reactivar'}
+								</button>
+							</div>
+						</article>
+					);
+				})}
+			</div>
+		)}
+		<div class="hidden overflow-x-auto md:block">
 			<table class="min-w-full divide-y divide-slate-200 text-sm">
 				<thead class="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
 					<tr>
@@ -292,8 +377,8 @@ const inactiveCount = Math.max(0, totalCustomersAll - activeCount);
 	/>
 
 	<!-- Modal: Historial de cliente -->
-	<div id="history-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[1px]">
-		<div class="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-xl">
+	<div id="history-modal" class="fixed inset-0 z-50 hidden items-end justify-center bg-slate-900/50 p-0 backdrop-blur-[1px] sm:items-center sm:p-4">
+		<div class="flex max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-2xl bg-white pb-safe shadow-xl sm:rounded-2xl sm:pb-0">
 			<div class="flex items-center justify-between gap-4 border-b border-slate-100 px-6 py-4">
 				<h2 id="h-title" class="text-lg font-bold text-slate-900">Historial del cliente</h2>
 				<button type="button" id="h-close-btn" class="rounded-lg px-2 py-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700" aria-label="Cerrar historial">×</button>
@@ -306,8 +391,8 @@ const inactiveCount = Math.max(0, totalCustomersAll - activeCount);
 	</div>
 
 	<!-- Modal: Crear / Editar cliente -->
-	<div id="customer-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[1px]">
-		<div class="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl">
+	<div id="customer-modal" class="fixed inset-0 z-50 hidden items-end justify-center bg-slate-900/50 p-0 backdrop-blur-[1px] sm:items-center sm:p-4">
+		<div class="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-t-2xl bg-white p-5 pb-safe shadow-xl sm:rounded-2xl sm:p-6">
 			<h2 id="modal-title" class="text-lg font-bold text-slate-900">Nuevo cliente</h2>
 			<form id="customer-form" class="mt-4 space-y-3.5">
 				<input type="hidden" id="c-id" />

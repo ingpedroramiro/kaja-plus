@@ -195,9 +195,106 @@ const uncategorizedCount = productList.filter((p) => !p.category_id).length;
 		</div>
 	</section>
 
-	<!-- Tabla -->
+	<!-- Lista móvil + Tabla -->
 	<section class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-		<div class="overflow-x-auto">
+		{productList.length > 0 && (
+			<div class="divide-y divide-slate-100 md:hidden">
+				{productList.map((prod) => {
+					const low = isLowStock(prod);
+					const searchText = `${prod.name} ${prod.sku ?? ''} ${prod.barcode ?? ''}`.toLowerCase();
+					return (
+						<article
+							class={`space-y-2.5 p-4 ${prod.is_active ? '' : 'opacity-70'}`}
+							data-product-card
+							data-search={searchText}
+							data-category={prod.category_id ?? 'none'}
+							data-status={prod.is_active ? 'active' : 'inactive'}
+							data-low-stock={low ? 'true' : 'false'}
+						>
+							<div class="flex items-start justify-between gap-2">
+								<div class="min-w-0">
+									<p class="font-semibold text-slate-900">{prod.name}</p>
+									<p class="mt-0.5 truncate font-mono text-xs text-slate-400">
+										{prod.sku || prod.barcode || prod.unit}
+										{prod.categories ? ` · ${prod.categories.name}` : ''}
+									</p>
+								</div>
+								<span class="shrink-0 font-mono text-base font-bold tabular-nums text-kaja-primary">
+									{formatCurrency(prod.sale_price)}
+								</span>
+							</div>
+							<div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+								<div class="flex flex-wrap items-center gap-1.5">
+									<span
+										class={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-semibold ${
+											low
+												? 'border border-amber-300 bg-amber-50 text-amber-900'
+												: 'bg-slate-100 text-slate-700'
+										}`}
+									>
+										Stock: {formatQuantity(prod.stock)} {prod.unit}
+									</span>
+									{prod.is_active ? (
+										<span class="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-700">
+											Activo
+										</span>
+									) : (
+										<span class="rounded-full border border-slate-200 bg-slate-100 px-2 py-0.5 font-semibold text-slate-600">
+											Inactivo
+										</span>
+									)}
+								</div>
+								{canWrite && (
+									<span class="font-mono text-[11px] text-slate-500">
+										Costo: {formatCurrency(prod.cost_price)}
+									</span>
+								)}
+							</div>
+							{canWrite && (
+								<div class="flex gap-2 pt-1">
+									<button
+										type="button"
+										class="flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:border-kaja-primary hover:text-kaja-primary"
+										data-edit-btn
+										data-product={JSON.stringify({
+											id: prod.id,
+											category_id: prod.category_id ?? '',
+											sku: prod.sku ?? '',
+											barcode: prod.barcode ?? '',
+											name: prod.name,
+											description: prod.description ?? '',
+											unit: prod.unit,
+											cost_price: prod.cost_price ?? 0,
+											sale_price: prod.sale_price,
+											tax_rate: prod.tax_rate ?? null,
+											stock: prod.stock,
+											min_stock: prod.min_stock,
+										})}
+									>
+										Editar
+									</button>
+									<button
+										type="button"
+										class={`flex-1 rounded-lg border px-3 py-2 text-xs font-semibold transition ${
+											prod.is_active
+												? 'border-red-200 bg-red-50 text-red-700 hover:bg-red-100'
+												: 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+										}`}
+										data-toggle-btn
+										data-id={prod.id}
+										data-name={prod.name}
+										data-next-active={prod.is_active ? 'false' : 'true'}
+									>
+										{prod.is_active ? 'Desactivar' : 'Reactivar'}
+									</button>
+								</div>
+							)}
+						</article>
+					);
+				})}
+			</div>
+		)}
+		<div class="hidden overflow-x-auto md:block">
 			<table class="min-w-full divide-y divide-slate-200 text-sm">
 				<thead class="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
 					<tr>
@@ -353,8 +450,8 @@ const uncategorizedCount = productList.filter((p) => !p.category_id).length;
 	{canWrite && (
 		<>
 			<!-- Modal Crear / Editar Producto -->
-			<div id="product-modal" class="fixed inset-0 z-50 hidden items-center justify-center overflow-y-auto bg-slate-900/50 p-4 backdrop-blur-[1px]">
-				<div class="my-8 w-full max-w-2xl rounded-2xl bg-white p-6 shadow-xl">
+			<div id="product-modal" class="fixed inset-0 z-50 hidden items-end justify-center bg-slate-900/50 p-0 backdrop-blur-[1px] sm:items-center sm:p-4">
+				<div class="max-h-[90dvh] w-full max-w-2xl overflow-y-auto rounded-t-2xl bg-white p-5 pb-safe shadow-xl sm:rounded-2xl sm:p-6">
 					<div class="mb-4 flex items-center justify-between">
 						<h2 id="modal-title" class="text-lg font-bold text-slate-900">Nuevo producto</h2>
 						<button
@@ -560,8 +657,8 @@ const uncategorizedCount = productList.filter((p) => !p.category_id).length;
 			</div>
 
 			<!-- Modal Confirmar Baja Lógica / Reactivar -->
-			<div id="confirm-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[1px]">
-				<div class="w-full max-w-sm rounded-2xl bg-white p-6 shadow-xl">
+			<div id="confirm-modal" class="fixed inset-0 z-50 hidden items-end justify-center bg-slate-900/50 p-0 backdrop-blur-[1px] sm:items-center sm:p-4">
+				<div class="max-h-[90dvh] w-full max-w-sm overflow-y-auto rounded-t-2xl bg-white p-5 pb-safe shadow-xl sm:rounded-2xl sm:p-6">
 					<h3 id="confirm-title" class="text-base font-bold text-slate-900">Confirmar acción</h3>
 					<p id="confirm-message" class="mt-2 text-sm text-slate-600"></p>
 					<div class="mt-5 flex justify-end gap-2">
@@ -603,6 +700,7 @@ const uncategorizedCount = productList.filter((p) => !p.category_id).length;
 		const resultsCount = document.getElementById('results-count');
 		const emptyState = document.getElementById('empty-state');
 		const rows = Array.from(document.querySelectorAll<HTMLTableRowElement>('[data-product-row]'));
+		const cards = Array.from(document.querySelectorAll<HTMLElement>('[data-product-card]'));
 		const toastEl = document.getElementById('toast');
 
 		let toastTimer: ReturnType<typeof setTimeout> | undefined;
@@ -639,6 +737,19 @@ const uncategorizedCount = productList.filter((p) => !p.category_id).length;
 				const show = matchQ && matchCat && matchStatus && matchLow;
 				row.classList.toggle('hidden', !show);
 				if (show) visible++;
+			}
+
+			for (const card of cards) {
+				const haystack = card.dataset.search ?? '';
+				const rowCat = card.dataset.category ?? 'none';
+				const rowStatus = card.dataset.status ?? '';
+				const rowLow = card.dataset.lowStock === 'true';
+				const show =
+					(!q || haystack.includes(q)) &&
+					(cat === 'all' || rowCat === cat) &&
+					(status === 'all' || rowStatus === status) &&
+					(!onlyLow || rowLow);
+				card.classList.toggle('hidden', !show);
 			}
 
 			if (resultsCount) {

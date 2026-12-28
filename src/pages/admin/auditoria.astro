@@ -165,7 +165,7 @@ const formatDetails = (details?: Record<string, unknown> | null): Array<{ label:
 	<form
 		method="GET"
 		action="/admin/auditoria"
-		class="mb-6 flex flex-wrap items-end gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs"
+		class="mb-6 grid grid-cols-1 gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs sm:flex sm:flex-wrap sm:items-end"
 	>
 		<div>
 			<label for="entity_type" class="mb-1 block text-xs font-semibold text-slate-600">
@@ -174,7 +174,7 @@ const formatDetails = (details?: Record<string, unknown> | null): Array<{ label:
 			<select
 				id="entity_type"
 				name="entity_type"
-				class="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-kaja-primary focus:outline-none focus:ring-2 focus:ring-kaja-primary/20"
+				class="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-kaja-primary focus:outline-none focus:ring-2 focus:ring-kaja-primary/20 sm:w-auto"
 			>
 				{ENTITY_OPTIONS.map((opt) => (
 					<option value={opt.value} selected={entityType === opt.value}>
@@ -184,7 +184,7 @@ const formatDetails = (details?: Record<string, unknown> | null): Array<{ label:
 			</select>
 		</div>
 
-		<div class="min-w-[220px] flex-1 sm:max-w-xs">
+		<div class="w-full flex-1 sm:min-w-[220px] sm:max-w-xs">
 			<label for="action" class="mb-1 block text-xs font-semibold text-slate-600">
 				Acción
 			</label>
@@ -198,21 +198,23 @@ const formatDetails = (details?: Record<string, unknown> | null): Array<{ label:
 			/>
 		</div>
 
-		<button
-			type="submit"
-			class="rounded-xl bg-kaja-primary px-4 py-2 text-sm font-semibold text-white transition hover:bg-kaja-primary-light"
-		>
-			Filtrar
-		</button>
-
-		{(entityType !== 'all' || actionQuery) && (
-			<a
-				href="/admin/auditoria"
-				class="rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50"
+		<div class="flex items-center gap-2">
+			<button
+				type="submit"
+				class="flex-1 rounded-xl bg-kaja-primary px-4 py-2 text-sm font-semibold text-white transition hover:bg-kaja-primary-light sm:flex-none"
 			>
-				Limpiar
-			</a>
-		)}
+				Filtrar
+			</button>
+
+			{(entityType !== 'all' || actionQuery) && (
+				<a
+					href="/admin/auditoria"
+					class="rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50"
+				>
+					Limpiar
+				</a>
+			)}
+		</div>
 	</form>
 
 	{error && (
@@ -221,9 +223,52 @@ const formatDetails = (details?: Record<string, unknown> | null): Array<{ label:
 		</div>
 	)}
 
-	<!-- Tabla -->
+	<!-- Lista móvil + Tabla -->
 	<section class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
-		<div class="overflow-x-auto">
+		{logs.length > 0 && (
+			<div class="divide-y divide-slate-100 md:hidden">
+				{logs.map((row) => {
+					const detailEntries = formatDetails(row.details);
+					const shortId = shortEntityId(row.entity_id);
+					return (
+						<article class="space-y-2 p-4 text-xs">
+							<div class="flex flex-wrap items-center justify-between gap-2">
+								<span
+									class={`inline-flex rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-semibold ${getActionBadgeClass(row.action)}`}
+								>
+									{row.action}
+								</span>
+								<span class="font-mono text-[11px] tabular-nums text-slate-500">
+									{formatDateTime(row.created_at)}
+								</span>
+							</div>
+							<div class="flex flex-wrap items-center justify-between gap-2 text-slate-700">
+								<span class="font-semibold text-slate-900">{getActorLabel(row.profiles)}</span>
+								<span>
+									{ENTITY_LABELS[row.entity_type] ?? row.entity_type}
+									{shortId && (
+										<span class="ml-1 rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-500">
+											{shortId}
+										</span>
+									)}
+								</span>
+							</div>
+							{detailEntries.length > 0 && (
+								<div class="flex flex-wrap gap-1.5 pt-0.5">
+									{detailEntries.map((item) => (
+										<span class="inline-flex max-w-full items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-0.5">
+											<span class="font-semibold text-slate-700">{item.label}:</span>
+											<span class="truncate text-slate-600">{item.value}</span>
+										</span>
+									))}
+								</div>
+							)}
+						</article>
+					);
+				})}
+			</div>
+		)}
+		<div class="hidden overflow-x-auto md:block">
 			<table class="min-w-full divide-y divide-slate-200 text-sm">
 				<thead class="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
 					<tr>

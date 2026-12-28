@@ -35,24 +35,24 @@ const buildHref = (targetPage: number) => {
 {totalItems > 0 && (
 	<nav
 		aria-label="Paginación"
-		class="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-xs text-slate-600 shadow-xs"
+		class="mt-4 flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-xs text-slate-600 shadow-xs sm:flex-row sm:flex-wrap sm:items-center sm:justify-between"
 	>
-		<span>
+		<span class="text-center sm:text-left">
 			Mostrando <strong class="font-semibold text-slate-900 tabular-nums">{startItem}–{endItem}</strong> de{' '}
 			<strong class="font-semibold text-slate-900 tabular-nums">{totalItems}</strong> {itemLabel}
 		</span>
 
 		{totalPages > 1 && (
-			<div class="flex items-center gap-2">
+			<div class="flex items-center justify-between gap-2 sm:justify-end">
 				{safePage > 1 ? (
 					<a
 						href={buildHref(safePage - 1)}
-						class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-semibold text-slate-700 transition hover:border-kaja-primary hover:text-kaja-primary"
+						class="inline-flex min-h-10 items-center justify-center rounded-lg border border-slate-300 bg-white px-3.5 py-2 font-semibold text-slate-700 transition hover:border-kaja-primary hover:text-kaja-primary sm:min-h-0 sm:px-3 sm:py-1.5"
 					>
 						Anterior
 					</a>
 				) : (
-					<span class="cursor-not-allowed rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 font-semibold text-slate-400">
+					<span class="inline-flex min-h-10 cursor-not-allowed items-center justify-center rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2 font-semibold text-slate-400 sm:min-h-0 sm:px-3 sm:py-1.5">
 						Anterior
 					</span>
 				)}
@@ -64,12 +64,12 @@ const buildHref = (targetPage: number) => {
 				{safePage < totalPages ? (
 					<a
 						href={buildHref(safePage + 1)}
-						class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-semibold text-slate-700 transition hover:border-kaja-primary hover:text-kaja-primary"
+						class="inline-flex min-h-10 items-center justify-center rounded-lg border border-slate-300 bg-white px-3.5 py-2 font-semibold text-slate-700 transition hover:border-kaja-primary hover:text-kaja-primary sm:min-h-0 sm:px-3 sm:py-1.5"
 					>
 						Siguiente
 					</a>
 				) : (
-					<span class="cursor-not-allowed rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 font-semibold text-slate-400">
+					<span class="inline-flex min-h-10 cursor-not-allowed items-center justify-center rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2 font-semibold text-slate-400 sm:min-h-0 sm:px-3 sm:py-1.5">
 						Siguiente
 					</span>
 				)}

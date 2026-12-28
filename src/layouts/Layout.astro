@@ -27,9 +27,14 @@ const resolvedOgTitle = ogTitle ?? title;
 <html lang="es">
 	<head>
 		<meta charset="UTF-8" />
-		<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+		<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
 		<meta name="description" content={description} />
 		<meta name="theme-color" content="#1E3EAA" />
+		<meta name="mobile-web-app-capable" content="yes" />
+		<meta name="apple-mobile-web-app-capable" content="yes" />
+		<meta name="apple-mobile-web-app-status-bar-style" content="default" />
+		<meta name="apple-mobile-web-app-title" content="Kaja+" />
+		<link rel="manifest" href="/manifest.webmanifest" />
 		<link rel="canonical" href={canonicalUrl} />
 
 		<!-- Open Graph (WhatsApp, Facebook, LinkedIn, Slack, Telegram) -->
@@ -79,7 +84,7 @@ const resolvedOgTitle = ogTitle ?? title;
 		</script>
 		<title>{title}</title>
 	</head>
-	<body class="min-h-screen bg-kaja-surface text-slate-900 antialiased transition-colors duration-150 dark:text-slate-100 print:bg-white print:text-slate-900">
+	<body class="min-h-dvh bg-kaja-surface text-slate-900 antialiased transition-colors duration-150 dark:text-slate-100 print:bg-white print:text-slate-900">
 		<slot />
 	</body>
 </html>

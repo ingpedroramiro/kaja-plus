@@ -141,9 +141,48 @@ const activeProducts = (productsRes.data ?? []) as Array<{
 		</div>
 	</section>
 
-	<!-- Tabla paginada -->
+	<!-- Lista móvil + Tabla paginada -->
 	<section class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
-		<div class="overflow-x-auto">
+		{purchases.length > 0 && (
+			<div class="divide-y divide-slate-100 md:hidden">
+				{purchases.map((p) => {
+					const actor =
+						p.profiles?.full_name?.trim() ||
+						(p.profiles?.username ? `@${p.profiles.username}` : p.profiles?.email) ||
+						'Usuario';
+					const itemsCount = Array.isArray(p.purchase_items) ? p.purchase_items.length : 0;
+					return (
+						<article class="space-y-2.5 p-4 text-xs">
+							<div class="flex items-start justify-between gap-2">
+								<div class="min-w-0">
+									<p class="font-mono text-sm font-bold text-slate-900">#{p.folio}</p>
+									<p class="truncate font-medium text-slate-700">{p.supplier_name || 'Sin proveedor'}</p>
+								</div>
+								<span class="shrink-0 font-mono text-base font-bold tabular-nums text-kaja-primary">
+									{formatCurrency(p.total)}
+								</span>
+							</div>
+							<div class="flex flex-wrap items-center justify-between gap-2 text-slate-500">
+								<span>{actor} · {itemsCount} {itemsCount === 1 ? 'partida' : 'partidas'}</span>
+								<span class="tabular-nums">{formatDateTime(p.created_at)}</span>
+							</div>
+							{p.invoice_ref && (
+								<p class="font-mono text-[11px] text-slate-500">Ref: {p.invoice_ref}</p>
+							)}
+							<button
+								type="button"
+								class="w-full rounded-lg border border-kaja-primary/30 bg-kaja-primary/5 px-3 py-2 text-xs font-semibold text-kaja-primary hover:bg-kaja-primary/10"
+								data-detail-btn
+								data-purchase={JSON.stringify({ ...p, actor })}
+							>
+								Ver detalle
+							</button>
+						</article>
+					);
+				})}
+			</div>
+		)}
+		<div class="hidden overflow-x-auto md:block">
 			<table class="min-w-full divide-y divide-slate-200 text-sm">
 				<thead class="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
 					<tr>
@@ -223,8 +262,8 @@ const activeProducts = (productsRes.data ?? []) as Array<{
 	/>
 
 	<!-- Modal Nueva Compra / Recepción -->
-	<div id="purchase-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[1px]">
-		<div class="flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl bg-white shadow-xl">
+	<div id="purchase-modal" class="fixed inset-0 z-50 hidden items-end justify-center bg-slate-900/50 p-0 backdrop-blur-[1px] sm:items-center sm:p-4">
+		<div class="flex max-h-[92dvh] w-full max-w-3xl flex-col overflow-hidden rounded-t-2xl bg-white pb-safe shadow-xl sm:rounded-2xl sm:pb-0">
 			<div class="flex items-center justify-between border-b border-slate-100 px-6 py-4">
 				<div>
 					<h2 class="text-lg font-bold text-slate-900">Nueva compra / Recepción</h2>
@@ -388,8 +427,8 @@ const activeProducts = (productsRes.data ?? []) as Array<{
 	</div>
 
 	<!-- Modal Ver Detalle -->
-	<div id="detail-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[1px]">
-		<div class="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-xl">
+	<div id="detail-modal" class="fixed inset-0 z-50 hidden items-end justify-center bg-slate-900/50 p-0 backdrop-blur-[1px] sm:items-center sm:p-4">
+		<div class="flex max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-2xl bg-white pb-safe shadow-xl sm:rounded-2xl sm:pb-0">
 			<div class="flex items-start justify-between gap-4 border-b border-slate-100 px-6 py-4">
 				<div>
 					<h2 id="detail-title" class="text-lg font-bold text-slate-900">Detalle de compra</h2>

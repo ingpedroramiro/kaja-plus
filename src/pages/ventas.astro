@@ -238,46 +238,116 @@ for (const s of sales) {
 		</section>
 
 		<!-- Filtros en servidor -->
-		<form method="GET" action="/ventas" class="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-			<div class="flex flex-wrap items-center gap-2">
-				<input type="date" id="f-from" name="from" value={validFrom} aria-label="Desde" class="rounded-xl border border-slate-200 px-3 py-2 text-sm" />
-				<input type="date" id="f-to" name="to" value={validTo} aria-label="Hasta" class="rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+		<form method="GET" action="/ventas" class="mb-4 flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+			<div class="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
+				<input type="date" id="f-from" name="from" value={validFrom} aria-label="Desde" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm sm:w-auto" />
+				<input type="date" id="f-to" name="to" value={validTo} aria-label="Hasta" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm sm:w-auto" />
 				{isAdmin && (
-					<select id="f-cashier" name="cashier" aria-label="Filtrar por cajero" class="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm">
+					<select id="f-cashier" name="cashier" aria-label="Filtrar por cajero" class="col-span-2 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm sm:w-auto">
 						<option value="all" selected={cashierParam === 'all'}>Todos los cajeros</option>
 						{Array.from(cashiersMap.entries()).map(([id, name]) => (
 							<option value={id} selected={cashierParam === id}>{name}</option>
 						))}
 					</select>
 				)}
-				<select id="f-method" name="method" aria-label="Filtrar por método de pago" class="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm">
+				<select id="f-method" name="method" aria-label="Filtrar por método de pago" class="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm sm:w-auto">
 					<option value="all" selected={methodParam === 'all'}>Todos los métodos</option>
 					{PAYMENT_METHODS.map((m) => (
 						<option value={m} selected={methodParam === m}>{PAYMENT_METHOD_LABELS[m]}</option>
 					))}
 				</select>
-				<select id="f-status" name="status" aria-label="Filtrar por estado" class="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm">
+				<select id="f-status" name="status" aria-label="Filtrar por estado" class="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm sm:w-auto">
 					<option value="all" selected={statusParam === 'all'}>Todos los estados</option>
 					<option value="completada" selected={statusParam === 'completada'}>Completadas</option>
 					<option value="cancelada" selected={statusParam === 'cancelada'}>Canceladas</option>
 				</select>
-				<button type="submit" class="rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800">
-					Filtrar
-				</button>
-				{hasActiveFilters && (
-					<a href="/ventas" class="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">
-						Limpiar
-					</a>
-				)}
+				<div class="col-span-2 flex items-center gap-2 sm:col-span-1">
+					<button type="submit" class="flex-1 rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 sm:flex-none">
+						Filtrar
+					</button>
+					{hasActiveFilters && (
+						<a href="/ventas" class="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">
+							Limpiar
+						</a>
+					)}
+				</div>
 			</div>
 			<span id="sales-count" class="text-xs font-medium text-slate-500">
 				{totalSales} {totalSales === 1 ? 'venta' : 'ventas'}
 			</span>
 		</form>
 
-		<!-- Tabla -->
+		<!-- Lista móvil (tarjetas) + Tabla escritorio -->
 		<section class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
-			<div class="overflow-x-auto">
+			{sales.length > 0 && (
+				<div class="divide-y divide-slate-100 md:hidden">
+					{sales.map((s) => {
+						const cashier = cashiersMap.get(s.cashier_id) ?? 'Cajero';
+						return (
+							<article class="space-y-3 p-4">
+								<div class="flex items-start justify-between gap-3">
+									<div class="min-w-0">
+										<div class="flex flex-wrap items-center gap-2">
+											<span class="font-mono text-sm font-bold text-slate-900">#{s.folio}</span>
+											{s.status === 'completada' ? (
+												<span class="inline-flex rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
+													Completada
+												</span>
+											) : (
+												<span class="inline-flex rounded-full border border-red-200 bg-red-50 px-2 py-0.5 text-[11px] font-semibold text-red-700">
+													Cancelada
+												</span>
+											)}
+										</div>
+										<p class="mt-0.5 text-xs text-slate-500 tabular-nums">{formatDateTime(s.created_at, appTimeZone)}</p>
+									</div>
+									<span class="shrink-0 font-mono text-base font-bold tabular-nums text-kaja-primary">
+										{formatCurrency(s.total)}
+									</span>
+								</div>
+								<div class="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+									<span class="truncate">{cashier}</span>
+									<span class="rounded-md bg-slate-100 px-2 py-0.5 font-medium text-slate-700">
+										{PAYMENT_METHOD_LABELS[s.payment_method] ?? s.payment_method}
+									</span>
+								</div>
+								<div class="flex flex-wrap gap-2 pt-1">
+									<button
+										type="button"
+										class="flex-1 rounded-lg border border-kaja-primary/30 bg-kaja-primary/5 px-3 py-2 text-xs font-semibold text-kaja-primary hover:bg-kaja-primary/10"
+										data-detail-btn
+										data-folio={String(s.folio)}
+										data-sale={JSON.stringify({ ...s, cashier })}
+									>
+										Ver detalle
+									</button>
+									<button
+										type="button"
+										class="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:border-kaja-primary hover:text-kaja-primary"
+										data-reprint-btn
+										data-sale={JSON.stringify({ ...s, cashier })}
+									>
+										Imprimir
+									</button>
+									{isAdmin && s.status === 'completada' && (
+										<button
+											type="button"
+											class="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-100"
+											data-cancel-btn
+											data-id={s.id}
+											data-folio={s.folio}
+										>
+											Cancelar
+										</button>
+									)}
+								</div>
+							</article>
+						);
+					})}
+				</div>
+			)}
+
+			<div class="hidden overflow-x-auto md:block">
 				<table class="min-w-full divide-y divide-slate-200 text-sm">
 					<thead class="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
 						<tr>
@@ -387,8 +457,8 @@ for (const s of sales) {
 	</div>
 
 	<!-- Modal Ver Detalle -->
-	<div id="detail-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[1px] print:hidden">
-		<div class="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-xl">
+	<div id="detail-modal" class="fixed inset-0 z-50 hidden items-end justify-center bg-slate-900/50 p-0 backdrop-blur-[1px] sm:items-center sm:p-4 print:hidden">
+		<div class="flex max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-2xl bg-white pb-safe shadow-xl sm:rounded-2xl sm:pb-0">
 			<div class="flex items-start justify-between gap-4 border-b border-slate-100 px-6 py-4">
 				<div>
 					<div class="flex flex-wrap items-center gap-2">
@@ -441,8 +511,8 @@ for (const s of sales) {
 
 	<!-- Modal Devolución Parcial (solo admin) -->
 	{isAdmin && (
-		<div id="return-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[1px] print:hidden">
-			<div class="flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl bg-white shadow-xl">
+		<div id="return-modal" class="fixed inset-0 z-50 hidden items-end justify-center bg-slate-900/50 p-0 backdrop-blur-[1px] sm:items-center sm:p-4 print:hidden">
+			<div class="flex max-h-[90dvh] w-full max-w-xl flex-col overflow-hidden rounded-t-2xl bg-white pb-safe shadow-xl sm:rounded-2xl sm:pb-0">
 				<div class="flex items-start justify-between gap-4 border-b border-slate-100 px-6 py-4">
 					<div>
 						<h2 id="return-title" class="text-lg font-bold text-slate-900">Devolución parcial</h2>
@@ -547,8 +617,8 @@ for (const s of sales) {
 
 	<!-- Modal Cancelación (solo admin) -->
 	{isAdmin && (
-		<div id="cancel-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[1px] print:hidden">
-			<div class="w-full max-w-sm rounded-2xl bg-white p-6 shadow-xl">
+		<div id="cancel-modal" class="fixed inset-0 z-50 hidden items-end justify-center bg-slate-900/50 p-0 backdrop-blur-[1px] sm:items-center sm:p-4 print:hidden">
+			<div class="max-h-[90dvh] w-full max-w-sm overflow-y-auto rounded-t-2xl bg-white p-5 pb-safe shadow-xl sm:rounded-2xl sm:p-6">
 				<h2 id="cancel-title" class="text-lg font-bold text-slate-900">Cancelar venta</h2>
 				<p class="mt-1 text-xs text-slate-500">
 					Al cancelar se revertirá el stock de todos los productos y se registrará un movimiento de tipo <strong>cancelación</strong>.

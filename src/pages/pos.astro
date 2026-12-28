@@ -135,11 +135,11 @@ const serializedCustomers = safeJsonForScript(
 	)}
 
 	<!-- Área principal POS (oculta al imprimir ticket) -->
-	<div class="grid gap-5 lg:grid-cols-12 print:hidden">
+	<div class="grid gap-5 pb-20 lg:grid-cols-12 lg:pb-0 print:hidden">
 		<!-- Catálogo y buscador -->
-		<section class="flex flex-col gap-4 lg:col-span-7 xl:col-span-8">
+		<section class="flex min-w-0 flex-col gap-4 lg:col-span-7 xl:col-span-8">
 			<!-- Barra de búsqueda / lector de código de barras -->
-			<div class="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+			<div class="min-w-0 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
 				<div class="relative">
 					<svg
 						class="pointer-events-none absolute left-3.5 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-400"
@@ -153,7 +153,7 @@ const serializedCustomers = safeJsonForScript(
 					<input
 						type="search"
 						id="pos-search"
-						autofocus
+						aria-label="Buscar producto por nombre, SKU o código de barras"
 						autocomplete="off"
 						placeholder="Buscar por nombre, SKU o escanear código de barras + Enter..."
 						class="w-full rounded-xl border border-slate-200 bg-slate-50 py-3 pl-11 pr-4 text-sm text-slate-900 placeholder:text-slate-400 focus:border-kaja-primary focus:bg-white focus:outline-none focus:ring-2 focus:ring-kaja-primary/20"
@@ -250,10 +250,21 @@ const serializedCustomers = safeJsonForScript(
 			</div>
 		</section>
 
-		<!-- Panel de carrito -->
-		<aside class="lg:col-span-5 xl:col-span-4">
-			<div class="sticky top-20 flex max-h-[calc(100vh-6.5rem)] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
-				<div class="flex items-center justify-between gap-2 border-b border-slate-100 px-5 py-4">
+		<!-- Backdrop móvil del carrito -->
+		<div
+			id="pos-cart-backdrop"
+			class="fixed inset-0 z-40 hidden bg-slate-900/50 backdrop-blur-[1px] lg:hidden print:hidden"
+			aria-hidden="true"
+		></div>
+
+		<!-- Panel de carrito (bottom sheet en móvil, panel fijo en escritorio) -->
+		<aside
+			id="pos-cart-drawer"
+			class="fixed inset-x-0 bottom-0 z-50 translate-y-full transition-transform duration-200 ease-out lg:static lg:z-auto lg:col-span-5 lg:translate-y-0 xl:col-span-4"
+		>
+			<div class="flex max-h-[85dvh] flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white pb-safe shadow-2xl lg:sticky lg:top-20 lg:max-h-[calc(100dvh-6.5rem)] lg:rounded-2xl lg:pb-0 lg:shadow-xs">
+				<div class="mx-auto mt-2.5 h-1.5 w-12 rounded-full bg-slate-200 lg:hidden" aria-hidden="true"></div>
+				<div class="flex items-center justify-between gap-2 border-b border-slate-100 px-4 py-3.5 sm:px-5 sm:py-4">
 					<div>
 						<h2 class="text-base font-bold text-slate-900">Carrito de venta</h2>
 						<p id="cart-items-count" class="text-xs text-slate-500">0 artículos</p>
@@ -282,6 +293,16 @@ const serializedCustomers = safeJsonForScript(
 							class="rounded-lg px-2.5 py-1 text-xs font-semibold text-slate-500 transition hover:bg-red-50 hover:text-red-700 disabled:cursor-not-allowed disabled:opacity-40"
 						>
 							Limpiar
+						</button>
+						<button
+							type="button"
+							id="close-cart-drawer-btn"
+							aria-label="Cerrar carrito"
+							class="inline-flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 lg:hidden"
+						>
+							<svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+								<path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+							</svg>
 						</button>
 					</div>
 				</div>
@@ -374,7 +395,7 @@ const serializedCustomers = safeJsonForScript(
 						<span>Cobrar</span>
 						<span id="checkout-btn-total" class="font-mono tabular-nums">$0.00</span>
 					</button>
-					<p class="mt-2 text-center text-[11px] text-slate-400">
+					<p class="mt-2 hidden text-center text-[11px] text-slate-400 lg:block">
 						F2 Buscar · F8 Cobrar · F9 Pausar
 					</p>
 				</div>
@@ -382,9 +403,32 @@ const serializedCustomers = safeJsonForScript(
 		</aside>
 	</div>
 
+	<!-- Barra flotante móvil para abrir el carrito -->
+	<div
+		id="mobile-cart-bar"
+		class="fixed inset-x-3 bottom-[calc(4rem+env(safe-area-inset-bottom,0px))] z-30 lg:hidden print:hidden"
+	>
+		<button
+			type="button"
+			id="open-cart-drawer-btn"
+			class="flex w-full items-center justify-between gap-3 rounded-2xl bg-kaja-primary px-4 py-3 text-white shadow-lg shadow-kaja-primary/25 transition active:scale-[0.99]"
+		>
+			<div class="flex items-center gap-2.5">
+				<span
+					id="mobile-cart-badge"
+					class="inline-flex h-7 min-w-7 items-center justify-center rounded-full bg-kaja-accent px-2 text-xs font-bold text-slate-950 tabular-nums"
+				>
+					0
+				</span>
+				<span class="text-sm font-semibold">Ver carrito</span>
+			</div>
+			<span id="mobile-cart-total" class="font-mono text-base font-bold tabular-nums">$0.00</span>
+		</button>
+	</div>
+
 	<!-- Modal de Cobro (oculto al imprimir) -->
-	<div id="checkout-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[1px] print:hidden">
-		<div class="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl">
+	<div id="checkout-modal" class="fixed inset-0 z-50 hidden items-end justify-center bg-slate-900/50 p-0 backdrop-blur-[1px] sm:items-center sm:p-4 print:hidden">
+		<div class="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-t-2xl bg-white p-5 pb-safe shadow-xl sm:rounded-2xl sm:p-6">
 			<div class="mb-4 flex items-center justify-between">
 				<h2 class="text-lg font-bold text-slate-900">Finalizar cobro</h2>
 				<button
@@ -405,8 +449,8 @@ const serializedCustomers = safeJsonForScript(
 			</div>
 
 			<form id="checkout-form" class="space-y-4">
-				<div>
-					<label class="mb-1.5 block text-xs font-semibold text-slate-700">Método de pago</label>
+				<fieldset>
+					<legend class="mb-1.5 block text-xs font-semibold text-slate-700">Método de pago</legend>
 					<div class="grid grid-cols-2 gap-2">
 						{PAYMENT_METHODS.map((method, idx) => (
 							<label class="cursor-pointer">
@@ -423,7 +467,7 @@ const serializedCustomers = safeJsonForScript(
 							</label>
 						))}
 					</div>
-				</div>
+				</fieldset>
 
 				<div id="cash-section" class="space-y-3">
 					<div>
@@ -587,8 +631,8 @@ const serializedCustomers = safeJsonForScript(
 	</div>
 
 	<!-- Modal de Ticket (vista previa en pantalla) -->
-	<div id="ticket-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[1px] print:hidden">
-		<div class="w-full max-w-sm rounded-2xl bg-white p-6 shadow-xl">
+	<div id="ticket-modal" class="fixed inset-0 z-50 hidden items-end justify-center bg-slate-900/50 p-0 backdrop-blur-[1px] sm:items-center sm:p-4 print:hidden">
+		<div class="max-h-[90dvh] w-full max-w-sm overflow-y-auto rounded-t-2xl bg-white p-5 pb-safe shadow-xl sm:rounded-2xl sm:p-6">
 			<div class="mb-4 text-center">
 				<span class="inline-flex h-11 w-11 items-center justify-center rounded-full bg-emerald-50 text-emerald-600">
 					<svg class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
@@ -629,8 +673,8 @@ const serializedCustomers = safeJsonForScript(
 	</div>
 
 	<!-- Modal: Apertura rápida de caja -->
-	<div id="quick-cash-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[1px] print:hidden">
-		<div class="w-full max-w-sm rounded-2xl bg-white p-6 shadow-xl">
+	<div id="quick-cash-modal" class="fixed inset-0 z-50 hidden items-end justify-center bg-slate-900/50 p-0 backdrop-blur-[1px] sm:items-center sm:p-4 print:hidden">
+		<div class="max-h-[90dvh] w-full max-w-sm overflow-y-auto rounded-t-2xl bg-white p-5 pb-safe shadow-xl sm:rounded-2xl sm:p-6">
 			<div class="mb-4 flex items-center justify-between">
 				<h2 class="text-lg font-bold text-slate-900">Abrir caja ahora</h2>
 				<button
@@ -681,8 +725,8 @@ const serializedCustomers = safeJsonForScript(
 	</div>
 
 	<!-- Modal: Ventas en espera -->
-	<div id="holds-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[1px] print:hidden">
-		<div class="flex max-h-[85vh] w-full max-w-md flex-col overflow-hidden rounded-2xl bg-white shadow-xl">
+	<div id="holds-modal" class="fixed inset-0 z-50 hidden items-end justify-center bg-slate-900/50 p-0 backdrop-blur-[1px] sm:items-center sm:p-4 print:hidden">
+		<div class="flex max-h-[85dvh] w-full max-w-md flex-col overflow-hidden rounded-t-2xl bg-white pb-safe shadow-xl sm:rounded-2xl sm:pb-0">
 			<div class="flex items-center justify-between border-b border-slate-100 px-6 py-4">
 				<h2 class="text-lg font-bold text-slate-900">Ventas en espera</h2>
 				<button
@@ -710,8 +754,8 @@ const serializedCustomers = safeJsonForScript(
 	</div>
 
 	<!-- Modal: Crear entrega desde venta -->
-	<div id="quick-delivery-modal" class="fixed inset-0 z-[55] hidden items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[1px] print:hidden">
-		<div class="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl">
+	<div id="quick-delivery-modal" class="fixed inset-0 z-[55] hidden items-end justify-center bg-slate-900/50 p-0 backdrop-blur-[1px] sm:items-center sm:p-4 print:hidden">
+		<div class="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-t-2xl bg-white p-5 pb-safe shadow-xl sm:rounded-2xl sm:p-6">
 			<div class="mb-4 flex items-center justify-between">
 				<div>
 					<h2 class="text-lg font-bold text-slate-900">Crear entrega a domicilio</h2>
@@ -886,7 +930,7 @@ const serializedCustomers = safeJsonForScript(
 		function showToast(msg: string, isError = false) {
 			if (!toastEl) return;
 			toastEl.textContent = msg;
-			toastEl.className = `fixed bottom-5 right-5 z-[60] rounded-xl px-4 py-3 text-sm font-medium text-white shadow-lg print:hidden ${
+			toastEl.className = `fixed bottom-32 left-4 right-4 z-[60] rounded-xl px-4 py-3 text-center text-sm font-medium text-white shadow-lg sm:left-auto sm:right-5 sm:text-left lg:bottom-5 print:hidden ${
 				isError ? 'bg-red-600' : 'bg-emerald-600'
 			}`;
 			if (toastTimer) clearTimeout(toastTimer);
@@ -895,6 +939,9 @@ const serializedCustomers = safeJsonForScript(
 
 		// Filtros y búsqueda
 		const searchInput = document.getElementById('pos-search') as HTMLInputElement | null;
+		if (searchInput && window.matchMedia('(pointer: fine)').matches) {
+			searchInput.focus();
+		}
 		const catPills = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-cat-pill]'));
 		const productCards = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-product-card]'));
 		const emptyEl = document.getElementById('pos-empty');
@@ -974,6 +1021,32 @@ const serializedCustomers = safeJsonForScript(
 		const totalEl = document.getElementById('summary-total');
 		const checkoutBtn = document.getElementById('open-checkout-btn') as HTMLButtonElement | null;
 		const checkoutBtnTotal = document.getElementById('checkout-btn-total');
+		const posCartDrawer = document.getElementById('pos-cart-drawer');
+		const posCartBackdrop = document.getElementById('pos-cart-backdrop');
+		const openCartDrawerBtn = document.getElementById('open-cart-drawer-btn');
+		const closeCartDrawerBtn = document.getElementById('close-cart-drawer-btn');
+		const mobileCartBadge = document.getElementById('mobile-cart-badge');
+		const mobileCartTotal = document.getElementById('mobile-cart-total');
+
+		function openCartDrawer() {
+			posCartDrawer?.classList.remove('translate-y-full');
+			posCartBackdrop?.classList.remove('hidden');
+			document.body.classList.add('overflow-hidden', 'lg:overflow-auto');
+		}
+
+		function closeCartDrawer() {
+			posCartDrawer?.classList.add('translate-y-full');
+			posCartBackdrop?.classList.add('hidden');
+			document.body.classList.remove('overflow-hidden', 'lg:overflow-auto');
+		}
+
+		openCartDrawerBtn?.addEventListener('click', openCartDrawer);
+		closeCartDrawerBtn?.addEventListener('click', closeCartDrawer);
+		posCartBackdrop?.addEventListener('click', closeCartDrawer);
+		checkoutBtn?.addEventListener('click', closeCartDrawer);
+		document.addEventListener('keydown', (e) => {
+			if (e.key === 'Escape') closeCartDrawer();
+		});
 
 		let discountType: 'amount' | 'percent' = 'amount';
 
@@ -1058,6 +1131,8 @@ const serializedCustomers = safeJsonForScript(
 			if (subtotalEl) subtotalEl.textContent = fmtMoney(subtotal);
 			if (totalEl) totalEl.textContent = fmtMoney(total);
 			if (checkoutBtnTotal) checkoutBtnTotal.textContent = fmtMoney(total);
+			if (mobileCartBadge) mobileCartBadge.textContent = fmtQty(totalUnits);
+			if (mobileCartTotal) mobileCartTotal.textContent = fmtMoney(total);
 			if (discountEquivEl) {
 				if (discountType === 'percent' && discount > 0) {
 					discountEquivEl.textContent = `(-${fmtMoney(discount)})`;

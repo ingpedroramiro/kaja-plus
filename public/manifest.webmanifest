@@ -1,0 +1,20 @@
+{
+  "name": "Kaja+ | Punto de Venta e Inventarios",
+  "short_name": "Kaja+",
+  "description": "Ventas claras. Inventario al día. Controla punto de venta, cortes de caja, inventario, compras y entregas en un solo lugar.",
+  "lang": "es-MX",
+  "start_url": "/dashboard",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "theme_color": "#1E3EAA",
+  "background_color": "#F6F8F8",
+  "icons": [
+    {
+      "src": "/logos/paleta-04-azul-cobalto-ambar-oro/icono-app-oscuro.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
