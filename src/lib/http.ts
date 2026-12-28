@@ -67,6 +67,25 @@ export function sanitizePhoneHref(phone?: string | null): string | null {
 }
 
 /**
+ * Construye un enlace seguro `https://wa.me/...` a partir de un teléfono.
+ * Si tiene exactamente 10 dígitos (formato local México), antepone `52`.
+ */
+export function sanitizeWhatsAppHref(
+	phone?: string | null,
+	message?: string | null
+): string | null {
+	if (!phone) return null;
+	const trimmed = phone.trim();
+	if (!PHONE_REGEX.test(trimmed)) return null;
+	const digits = trimmed.replace(/\D/g, '');
+	if (digits.length < 10 || digits.length > 15) return null;
+	const fullNumber = digits.length === 10 ? `52${digits}` : digits;
+	const base = `https://wa.me/${fullNumber}`;
+	const cleanMsg = message?.trim();
+	return cleanMsg ? `${base}?text=${encodeURIComponent(cleanMsg)}` : base;
+}
+
+/**
  * Serializa datos JSON para incrustarlos de forma segura dentro de un
  * `<script type="application/json" set:html={...}>` en Astro, evitando
  * cierres prematuros de `</script>` y caracteres de control JS.

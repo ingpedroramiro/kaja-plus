@@ -3,7 +3,7 @@ import AppLayout from '../layouts/AppLayout.astro';
 import Pagination from '../components/Pagination.astro';
 import { canManageCustomers } from '../lib/auth';
 import { formatDateTime } from '../lib/format';
-import { getPageSize, sanitizePhoneHref } from '../lib/http';
+import { getPageSize, sanitizePhoneHref, sanitizeWhatsAppHref } from '../lib/http';
 
 const user = Astro.locals.user;
 const profile = Astro.locals.profile;
@@ -133,6 +133,7 @@ const inactiveCount = customers.length - activeCount;
 				<tbody class="divide-y divide-slate-100">
 					{customers.map((c) => {
 						const phoneHref = sanitizePhoneHref(c.phone);
+						const waHref = sanitizeWhatsAppHref(c.phone, `Hola ${c.full_name}, `);
 						const searchText = `${c.full_name} ${c.phone ?? ''} ${c.address ?? ''} ${c.notes ?? ''}`.toLowerCase();
 						return (
 							<tr
@@ -148,13 +149,25 @@ const inactiveCount = customers.length - activeCount;
 									)}
 								</td>
 								<td class="whitespace-nowrap px-5 py-3.5 text-slate-600">
-									{phoneHref ? (
-										<a href={phoneHref} class="font-medium text-kaja-primary hover:underline">
-											{c.phone}
-										</a>
-									) : (
-										<span>{c.phone || '—'}</span>
-									)}
+									<div class="flex flex-wrap items-center gap-2">
+										{phoneHref ? (
+											<a href={phoneHref} class="font-medium text-kaja-primary hover:underline">
+												{c.phone}
+											</a>
+										) : (
+											<span>{c.phone || '—'}</span>
+										)}
+										{waHref && (
+											<a
+												href={waHref}
+												target="_blank"
+												rel="noopener noreferrer"
+												class="rounded-md border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100"
+											>
+												WhatsApp
+											</a>
+										)}
+									</div>
 								</td>
 								<td class="max-w-xs px-5 py-3.5 text-slate-600">
 									<p class="truncate">{c.address || '—'}</p>
@@ -175,6 +188,15 @@ const inactiveCount = customers.length - activeCount;
 								</td>
 								<td class="whitespace-nowrap px-5 py-3.5 text-right">
 									<div class="inline-flex items-center gap-2">
+										<button
+											type="button"
+											class="rounded-lg border border-kaja-primary/30 bg-kaja-primary/5 px-3 py-1.5 text-xs font-semibold text-kaja-primary hover:bg-kaja-primary/10"
+											data-history-btn
+											data-id={c.id}
+											data-name={c.full_name}
+										>
+											Historial
+										</button>
 										<button
 											type="button"
 											class="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:border-kaja-primary hover:text-kaja-primary"
@@ -222,6 +244,20 @@ const inactiveCount = customers.length - activeCount;
 		itemLabel="clientes"
 	/>
 
+	<!-- Modal: Historial de cliente -->
+	<div id="history-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[1px]">
+		<div class="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-xl">
+			<div class="flex items-center justify-between gap-4 border-b border-slate-100 px-6 py-4">
+				<h2 id="h-title" class="text-lg font-bold text-slate-900">Historial del cliente</h2>
+				<button type="button" id="h-close-btn" class="rounded-lg px-2 py-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700" aria-label="Cerrar historial">×</button>
+			</div>
+			<div id="h-body" class="flex-1 space-y-3 overflow-y-auto px-6 py-5 text-sm"></div>
+			<div class="flex justify-end border-t border-slate-100 bg-slate-50/60 px-6 py-3">
+				<button type="button" id="h-done-btn" class="rounded-xl bg-kaja-primary px-4 py-2 text-sm font-semibold text-white hover:bg-kaja-primary-light">Cerrar</button>
+			</div>
+		</div>
+	</div>
+
 	<!-- Modal: Crear / Editar cliente -->
 	<div id="customer-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[1px]">
 		<div class="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl">
@@ -256,6 +292,8 @@ const inactiveCount = customers.length - activeCount;
 	<div id="toast" class="pointer-events-none fixed bottom-5 right-5 z-[60] hidden rounded-xl bg-slate-900 px-4 py-3 text-sm font-medium text-white shadow-lg"></div>
 
 	<script>
+		import { escapeHtml as esc } from '../lib/http';
+
 		const fSearch = document.getElementById('f-search') as HTMLInputElement | null;
 		const fStatus = document.getElementById('f-status') as HTMLSelectElement | null;
 		const rows = Array.from(document.querySelectorAll<HTMLTableRowElement>('[data-customer-row]'));
@@ -386,6 +424,99 @@ const inactiveCount = customers.length - activeCount;
 			} finally {
 				if (saveBtn) saveBtn.disabled = false;
 			}
+		});
+
+		// Modal historial del cliente
+		const historyModal = document.getElementById('history-modal');
+		const hTitle = document.getElementById('h-title');
+		const hBody = document.getElementById('h-body');
+		const STATUS_LABELS: Record<string, string> = {
+			pendiente: 'Pendiente',
+			en_camino: 'En camino',
+			entregado: 'Entregado',
+			cancelado: 'Cancelado',
+		};
+		const fmtMoney = (n: number) =>
+			new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' }).format(n);
+		const fmtDate = (iso?: string | null) => {
+			if (!iso) return 'N/D';
+			return new Intl.DateTimeFormat('es-MX', { dateStyle: 'short', timeStyle: 'short' }).format(
+				new Date(iso)
+			);
+		};
+		const closeHistory = () => {
+			historyModal?.classList.add('hidden');
+			historyModal?.classList.remove('flex');
+		};
+		document.getElementById('h-close-btn')?.addEventListener('click', closeHistory);
+		document.getElementById('h-done-btn')?.addEventListener('click', closeHistory);
+		historyModal?.addEventListener('click', (e) => {
+			if (e.target === historyModal) closeHistory();
+		});
+		document.addEventListener('keydown', (e) => {
+			if (e.key === 'Escape') closeHistory();
+		});
+
+		document.querySelectorAll<HTMLButtonElement>('[data-history-btn]').forEach((btn) => {
+			btn.addEventListener('click', async () => {
+				const id = btn.dataset.id ?? '';
+				const name = btn.dataset.name ?? 'Cliente';
+				if (hTitle) hTitle.textContent = `Historial · ${name}`;
+				if (hBody) hBody.innerHTML = '<p class="text-center text-xs text-slate-500">Cargando historial...</p>';
+				historyModal?.classList.remove('hidden');
+				historyModal?.classList.add('flex');
+
+				try {
+					const res = await fetch(`/api/customers/history?id=${encodeURIComponent(id)}`);
+					const payload = await res.json().catch(() => ({}));
+					if (!res.ok) {
+						if (hBody) {
+							hBody.innerHTML = `<p class="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700">${esc(payload?.error || 'No se pudo cargar el historial.')}</p>`;
+						}
+						return;
+					}
+					const deliveries = Array.isArray(payload?.deliveries) ? payload.deliveries : [];
+					if (deliveries.length === 0) {
+						if (hBody) {
+							hBody.innerHTML = '<p class="py-8 text-center text-xs text-slate-500">Este cliente aún no tiene entregas registradas.</p>';
+						}
+						return;
+					}
+					if (hBody) {
+						hBody.innerHTML = deliveries
+							.map((d: {
+								status?: string;
+								created_at?: string;
+								delivered_at?: string | null;
+								address?: string;
+								sales?: { folio?: number; total?: number } | null;
+								delivery_items?: Array<{ product_name?: string; quantity?: number; unit?: string }>;
+							}) => {
+								const items = Array.isArray(d.delivery_items) ? d.delivery_items : [];
+								const saleInfo = d.sales?.folio
+									? `<span class="font-mono font-semibold text-kaja-primary">Venta #${esc(d.sales.folio)} (${fmtMoney(Number(d.sales.total ?? 0))})</span>`
+									: '<span class="text-amber-700">Sin venta vinculada</span>';
+								const itemsSummary = items.length > 0
+									? items.map((i) => `${esc(i.quantity)} ${esc(i.unit || 'pza')} ${esc(i.product_name)}`).join(', ')
+									: 'Sin detalle de productos';
+								return `<div class="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 text-xs">
+									<div class="flex flex-wrap items-center justify-between gap-2">
+										<span class="font-semibold text-slate-900">${esc(STATUS_LABELS[String(d.status ?? '')] ?? d.status)} · ${esc(fmtDate(d.created_at))}</span>
+										${saleInfo}
+									</div>
+									<p class="mt-1 text-slate-600">${esc(d.address)}</p>
+									<p class="mt-1 text-slate-500">${itemsSummary}</p>
+									${d.delivered_at ? `<p class="mt-1 text-emerald-700">Entregado: ${esc(fmtDate(d.delivered_at))}</p>` : ''}
+								</div>`;
+							})
+							.join('');
+					}
+				} catch {
+					if (hBody) {
+						hBody.innerHTML = '<p class="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700">Error de conexión con el servidor.</p>';
+					}
+				}
+			});
 		});
 
 		document.querySelectorAll<HTMLButtonElement>('[data-toggle-btn]').forEach((btn) => {

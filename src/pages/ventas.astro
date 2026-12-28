@@ -2,8 +2,9 @@
 import AppLayout from '../layouts/AppLayout.astro';
 import Pagination from '../components/Pagination.astro';
 import { canUsePos } from '../lib/auth';
-import { getPageSize } from '../lib/http';
+import { getPageSize, safeJsonForScript } from '../lib/http';
 import { formatDateTime } from '../lib/format';
+import { getBusinessSettings } from '../lib/settings';
 import { PAYMENT_METHODS, PAYMENT_METHOD_LABELS, formatCurrency, type PaymentMethod } from '../lib/catalog';
 
 const user = Astro.locals.user;
@@ -29,11 +30,15 @@ const parsedFolio = /^\d+$/.test(folioParam) ? Number(folioParam) : null;
 const SELECT_SALES =
 	'id, folio, cashier_id, subtotal, discount, total, payment_method, amount_received, change_amount, status, notes, cancel_reason, cancelled_at, created_at, profiles:cashier_id(full_name, username, email), sale_items(id, product_name, unit_price, quantity, line_total), sale_payments(id, method, amount)';
 
-const { data: salesData, count: totalCount, error } = await Astro.locals.supabase
-	.from('sales')
-	.select(SELECT_SALES, { count: 'exact' })
-	.order('created_at', { ascending: false })
-	.range(rangeFrom, rangeTo);
+const [salesRes, businessSettings] = await Promise.all([
+	Astro.locals.supabase
+		.from('sales')
+		.select(SELECT_SALES, { count: 'exact' })
+		.order('created_at', { ascending: false })
+		.range(rangeFrom, rangeTo),
+	getBusinessSettings(Astro.locals.supabase),
+]);
+const { data: salesData, count: totalCount, error } = salesRes;
 
 interface SaleRow {
 	id: string;
@@ -351,7 +356,17 @@ for (const s of sales) {
 	)}
 
 	<!-- Ticket imprimible -->
-	<div id="printable-ticket" class="hidden print:block print:w-[80mm] print:p-2 print:font-mono print:text-xs print:text-black"></div>
+	<script
+		type="application/json"
+		id="business-settings-json"
+		set:html={safeJsonForScript(businessSettings)}
+	/>
+	<div
+		id="printable-ticket"
+		class={`hidden print:block print:p-2 print:font-mono print:text-xs print:text-black ${
+			businessSettings.ticket_width === '58mm' ? 'print:w-[58mm]' : 'print:w-[80mm]'
+		}`}
+	></div>
 
 	<script>
 		import { PAYMENT_METHOD_LABELS, type PaymentMethod } from '../lib/catalog';
@@ -438,6 +453,10 @@ for (const s of sales) {
 		const fmtMoney = (n: number) =>
 			new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' }).format(n);
 		const ticketEl = document.getElementById('printable-ticket');
+		const settingsEl = document.getElementById('business-settings-json');
+		const biz = settingsEl?.textContent
+			? JSON.parse(settingsEl.textContent)
+			: { business_name: 'Kaja+', address: null, phone: null, tax_id: null, ticket_footer: null };
 
 		function printSaleTicket(sale: SalePayload) {
 			if (!ticketEl) return;
@@ -458,8 +477,11 @@ for (const s of sales) {
 
 			ticketEl.innerHTML = `
 				<div style="text-align:center;margin-bottom:8px;">
-					<div style="font-size:16px;font-weight:700;">Kaja+</div>
-					<div>Folio #${esc(sale.folio)}</div>
+					<div style="font-size:16px;font-weight:700;">${esc(biz.business_name || 'Kaja+')}</div>
+					${biz.address ? `<div style="font-size:10px;">${esc(biz.address)}</div>` : ''}
+					${biz.phone ? `<div style="font-size:10px;">Tel: ${esc(biz.phone)}</div>` : ''}
+					${biz.tax_id ? `<div style="font-size:10px;">RFC: ${esc(biz.tax_id)}</div>` : ''}
+					<div style="margin-top:4px;">Folio #${esc(sale.folio)}</div>
 					<div>${dateStr}</div>
 					<div>Atendió: ${esc(sale.cashier || 'Cajero')}</div>
 					${sale.status === 'cancelada' ? '<div style="font-weight:700;margin-top:4px;">*** CANCELADA ***</div>' : ''}
@@ -478,6 +500,7 @@ for (const s of sales) {
 				<div style="display:flex;justify-content:space-between;margin-top:4px;"><span>Pago (${esc(methodLabel)}):</span><span>${fmtMoney(Number(sale.amount_received ?? sale.total ?? 0))}</span></div>
 				${paymentsHtml}
 				${Number(sale.change_amount ?? 0) > 0 ? `<div style="display:flex;justify-content:space-between;"><span>Cambio:</span><span>${fmtMoney(Number(sale.change_amount ?? 0))}</span></div>` : ''}
+				${biz.ticket_footer ? `<div style="text-align:center;margin-top:10px;font-size:10px;">${esc(biz.ticket_footer)}</div>` : ''}
 			`;
 			window.print();
 		}

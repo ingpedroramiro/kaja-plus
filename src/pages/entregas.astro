@@ -6,7 +6,8 @@ import ConvertSaleModal from '../components/deliveries/ConvertSaleModal.astro';
 import { canUsePos } from '../lib/auth';
 import { formatCurrency } from '../lib/catalog';
 import { formatDateTime } from '../lib/format';
-import { getPageSize, sanitizePhoneHref } from '../lib/http';
+import { getPageSize, safeJsonForScript, sanitizePhoneHref, sanitizeWhatsAppHref } from '../lib/http';
+import { getBusinessSettings } from '../lib/settings';
 
 const user = Astro.locals.user;
 const profile = Astro.locals.profile;
@@ -27,7 +28,7 @@ const currentPage = Number.isInteger(pageParam) && pageParam > 0 ? pageParam : 1
 const rangeFrom = (currentPage - 1) * PAGE_SIZE;
 const rangeTo = rangeFrom + PAGE_SIZE - 1;
 
-const [deliveriesRes, driversRes, salesRes, customersRes, productsRes] = await Promise.all([
+const [deliveriesRes, driversRes, salesRes, customersRes, productsRes, businessSettings] = await Promise.all([
 	Astro.locals.supabase
 		.from('deliveries')
 		.select(
@@ -65,6 +66,7 @@ const [deliveriesRes, driversRes, salesRes, customersRes, productsRes] = await P
 				.order('name', { ascending: true })
 				.limit(300)
 		: Promise.resolve({ data: [] }),
+	getBusinessSettings(Astro.locals.supabase),
 ]);
 
 interface DeliveryItemRow {
@@ -210,6 +212,13 @@ const getDriverName = (d: DeliveryRow) =>
 				deliveries.map((d) => {
 					const items = d.delivery_items ?? [];
 					const phoneHref = sanitizePhoneHref(d.customer_phone);
+					const waMessage =
+						d.status === 'en_camino'
+							? `Hola ${d.customer_name}, tu pedido va en camino.`
+							: d.status === 'entregado'
+								? `Hola ${d.customer_name}, tu pedido ha sido entregado. ¡Gracias por tu compra!`
+								: `Hola ${d.customer_name}, te contactamos por tu pedido.`;
+					const waHref = sanitizeWhatsAppHref(d.customer_phone, waMessage);
 					const driverName = getDriverName(d);
 					return (
 						<article class="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
@@ -225,6 +234,16 @@ const getDriverName = (d: DeliveryRow) =>
 									{phoneHref && (
 										<a href={phoneHref} class="font-semibold text-kaja-primary hover:underline">
 											Llamar: {d.customer_phone}
+										</a>
+									)}
+									{waHref && (
+										<a
+											href={waHref}
+											target="_blank"
+											rel="noopener noreferrer"
+											class="font-semibold text-emerald-700 hover:underline"
+										>
+											WhatsApp
 										</a>
 									)}
 									<a
@@ -501,7 +520,17 @@ const getDriverName = (d: DeliveryRow) =>
 	{canConvertSale && <ConvertSaleModal />}
 
 	<!-- Hoja de entrega imprimible -->
-	<div id="printable-delivery" class="hidden print:block print:w-[80mm] print:p-2 print:font-mono print:text-xs print:text-black"></div>
+	<script
+		type="application/json"
+		id="delivery-settings-json"
+		set:html={safeJsonForScript(businessSettings)}
+	/>
+	<div
+		id="printable-delivery"
+		class={`hidden print:block print:p-2 print:font-mono print:text-xs print:text-black ${
+			businessSettings.ticket_width === '58mm' ? 'print:w-[58mm]' : 'print:w-[80mm]'
+		}`}
+	></div>
 
 	<!-- Modal: Nuevo pedido -->
 	{canCreate && (
@@ -765,7 +794,7 @@ const getDriverName = (d: DeliveryRow) =>
 			renderDraftItemsList,
 			type DraftDeliveryItem,
 		} from '../lib/delivery-draft';
-		import { escapeHtml as esc, sanitizePhoneHref } from '../lib/http';
+		import { escapeHtml as esc, sanitizePhoneHref, sanitizeWhatsAppHref } from '../lib/http';
 
 		const STATUS_LABELS: Record<string, string> = {
 			pendiente: 'Pendiente',
@@ -862,6 +891,10 @@ const getDriverName = (d: DeliveryRow) =>
 		const dLinks = document.getElementById('d-links');
 		const dPrintBtn = document.getElementById('d-print-btn');
 		const printableDelivery = document.getElementById('printable-delivery');
+		const deliverySettingsEl = document.getElementById('delivery-settings-json');
+		const biz = deliverySettingsEl?.textContent
+			? JSON.parse(deliverySettingsEl.textContent)
+			: { business_name: 'Kaja+', address: null, phone: null, ticket_footer: null };
 		const dQuickBtn = document.getElementById('d-quick-btn') as HTMLButtonElement | null;
 		const dConvertSaleBtn = document.getElementById('d-convert-sale-btn') as HTMLButtonElement | null;
 		const canLinkCustomer = !document.getElementById('driver-error-banner')?.closest('main')?.querySelector('[data-driver-card]') && Boolean(document.getElementById('f-search'));
@@ -896,7 +929,8 @@ const getDriverName = (d: DeliveryRow) =>
 			const st = String(d.status ?? 'pendiente');
 			printableDelivery.innerHTML = `
 				<div style="text-align:center;margin-bottom:8px;">
-					<div style="font-size:16px;font-weight:700;">Kaja+</div>
+					<div style="font-size:16px;font-weight:700;">${esc(biz.business_name || 'Kaja+')}</div>
+					${biz.phone ? `<div style="font-size:10px;">Tel: ${esc(biz.phone)}</div>` : ''}
 					<div>Hoja de entrega</div>
 					<div>${esc(fmtDate(d.created_at))}</div>
 					${d.sales?.folio ? `<div>Venta #${esc(d.sales.folio)}</div>` : ''}
@@ -944,6 +978,13 @@ const getDriverName = (d: DeliveryRow) =>
 				const items = Array.isArray(d.delivery_items) ? d.delivery_items : [];
 				const st = String(d.status ?? 'pendiente');
 				const phoneHref = sanitizePhoneHref(d.customer_phone);
+				const waMsg =
+					st === 'en_camino'
+						? `Hola ${d.customer_name || ''}, tu pedido va en camino.`
+						: st === 'entregado'
+							? `Hola ${d.customer_name || ''}, tu pedido ha sido entregado. ¡Gracias!`
+							: `Hola ${d.customer_name || ''}, te contactamos por tu pedido.`;
+				const waHref = sanitizeWhatsAppHref(d.customer_phone, waMsg);
 				const mapUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(String(d.address ?? ''))}`;
 
 				if (dConvertSaleBtn) {
@@ -1017,6 +1058,7 @@ const getDriverName = (d: DeliveryRow) =>
 							<p class="mt-1.5 text-sm font-medium text-slate-900">${esc(d.address)}</p>
 							<div class="mt-2 flex flex-wrap items-center gap-4">
 								${phoneHref ? `<a href="${esc(phoneHref)}" class="font-semibold text-kaja-primary hover:underline">Llamar: ${esc(d.customer_phone)}</a>` : d.customer_phone ? `<span class="text-slate-600">Tel: ${esc(d.customer_phone)}</span>` : ''}
+								${waHref ? `<a href="${esc(waHref)}" target="_blank" rel="noopener noreferrer" class="font-semibold text-emerald-700 hover:underline">WhatsApp</a>` : ''}
 								<a href="${esc(mapUrl)}" target="_blank" rel="noopener noreferrer" class="font-semibold text-sky-700 hover:underline">Abrir en mapa</a>
 							</div>
 							${d.notes ? `<p class="mt-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-slate-700"><strong>Notas:</strong> ${esc(d.notes)}</p>` : ''}

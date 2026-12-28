@@ -14,6 +14,7 @@ import {
 	safeJsonForScript,
 	sanitizeFilenamePart,
 	sanitizePhoneHref,
+	sanitizeWhatsAppHref,
 } from '../src/lib/http.ts';
 import {
 	formatDate,
@@ -48,6 +49,29 @@ const ROOT = resolve(import.meta.dirname, '..');
 const readSrc = (rel) => readFileSync(resolve(ROOT, rel), 'utf8');
 
 describe('Seguridad XSS y sanitización (src/lib/http.ts)', () => {
+	test('sanitizeWhatsAppHref normaliza 10 dígitos a 52 y codifica mensaje', () => {
+		assert.equal(sanitizeWhatsAppHref('669 217 8551'), 'https://wa.me/526692178551');
+		assert.equal(
+			sanitizeWhatsAppHref('6692178551', 'Hola!'),
+			'https://wa.me/526692178551?text=Hola!'
+		);
+		assert.equal(sanitizeWhatsAppHref('+1 555 123 4567'), 'https://wa.me/15551234567');
+		assert.equal(sanitizeWhatsAppHref('123'), null);
+		assert.equal(sanitizeWhatsAppHref('javascript:alert(1)'), null);
+	});
+
+	test('admin/settings.ts y customers/history.ts validan permisos correctamente', () => {
+		const settingsCode = readSrc('src/pages/api/admin/settings.ts');
+		assert.match(settingsCode, /requireAdmin/);
+		assert.match(settingsCode, /PHONE_REGEX/);
+		assert.doesNotMatch(settingsCode, /function\s+json\s*\(/);
+
+		const historyCode = readSrc('src/pages/api/customers/history.ts');
+		assert.match(historyCode, /requireRole\(/);
+		assert.match(historyCode, /'admin',\s*'cajero',\s*'almacen'/);
+		assert.doesNotMatch(historyCode, /function\s+json\s*\(/);
+	});
+
 	test('getPageSize usa 20 por defecto y valida rango 5..200', () => {
 		assert.equal(getPageSize(undefined), 20);
 		assert.equal(getPageSize('25'), 25);

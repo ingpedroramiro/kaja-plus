@@ -3,6 +3,8 @@ import AppLayout from '../layouts/AppLayout.astro';
 import { canManageAllCashRegisters, canUseCashRegister } from '../lib/auth';
 import { formatCurrency } from '../lib/catalog';
 import { formatDateTime } from '../lib/format';
+import { safeJsonForScript } from '../lib/http';
+import { getBusinessSettings } from '../lib/settings';
 
 const user = Astro.locals.user;
 const profile = Astro.locals.profile;
@@ -52,7 +54,10 @@ if (!isAdmin) {
 	registersQuery = registersQuery.eq('opened_by', user.id);
 }
 
-const { data: registersData, error } = await registersQuery;
+const [{ data: registersData, error }, businessSettings] = await Promise.all([
+	registersQuery,
+	getBusinessSettings(Astro.locals.supabase),
+]);
 
 const registers = (registersData ?? []) as unknown as CashRegisterRow[];
 const activeRegister = registers.find((r) => r.opened_by === user.id && r.status === 'abierta') ?? null;
@@ -177,6 +182,7 @@ const closedRegisters = registers.filter(
 ---
 
 <AppLayout title="Kaja+ | Cortes de Caja" pageTitle="Cortes de Caja">
+	<div class="print:hidden">
 	<div class="mb-6 flex flex-wrap items-center justify-between gap-4">
 		<div>
 			<h1 class="text-2xl font-bold tracking-tight text-slate-900">Cortes de Caja</h1>
@@ -187,6 +193,34 @@ const closedRegisters = registers.filter(
 
 		{activeRegister ? (
 			<div class="flex flex-wrap items-center gap-2">
+				<button
+					type="button"
+					id="print-cut-x-btn"
+					data-cut={JSON.stringify({
+						kind: 'X',
+						owner: getProfileLabel(
+							{
+								full_name: profile?.full_name,
+								username: profile?.username,
+								email: profile?.email ?? user.email,
+							},
+							'Usuario'
+						),
+						opened_at: activeRegister.opened_at,
+						closed_at: null,
+						opening_amount: Number(activeRegister.opening_amount ?? 0),
+						cash_sales: cashSalesTotal,
+						other_sales: otherSalesTotal,
+						ingresos: ingresosTotal,
+						retiros: retirosTotal,
+						expected_amount: expectedAmount,
+						counted_amount: null,
+						difference: null,
+					})}
+					class="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:border-kaja-primary hover:text-kaja-primary"
+				>
+					Imprimir corte X
+				</button>
 				<button
 					type="button"
 					id="open-mov-btn"
@@ -413,6 +447,7 @@ const closedRegisters = registers.filter(
 							<th class="px-5 py-3 text-right">Esperado</th>
 							<th class="px-5 py-3 text-right">Contado</th>
 							<th class="px-5 py-3 text-right">Diferencia</th>
+							<th class="px-5 py-3 text-right">Corte Z</th>
 						</tr>
 					</thead>
 					<tbody class="divide-y divide-slate-100">
@@ -460,6 +495,35 @@ const closedRegisters = registers.filter(
 										>
 											{diff > 0 ? '+' : ''}{formatCurrency(diff)}
 										</span>
+									</td>
+									<td class="whitespace-nowrap px-5 py-3 text-right">
+										<button
+											type="button"
+											data-print-cut-z
+											data-cut={JSON.stringify({
+												kind: 'Z',
+												owner: isAdmin
+													? ownerLabel
+													: getProfileLabel(
+															{
+																full_name: profile?.full_name,
+																username: profile?.username,
+																email: profile?.email ?? user.email,
+															},
+															'Usuario'
+														),
+												closed_by: closedByDifferent ? closedByLabel : null,
+												opened_at: r.opened_at,
+												closed_at: r.closed_at,
+												opening_amount: Number(r.opening_amount ?? 0),
+												expected_amount: Number(r.expected_amount ?? 0),
+												counted_amount: Number(r.counted_amount ?? 0),
+												difference: diff,
+											})}
+											class="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:border-kaja-primary hover:text-kaja-primary"
+										>
+											Imprimir
+										</button>
 									</td>
 								</tr>
 							);
@@ -588,8 +652,91 @@ const closedRegisters = registers.filter(
 	</div>
 
 	<div id="toast" class="pointer-events-none fixed bottom-5 right-5 z-[60] hidden rounded-xl px-4 py-3 text-sm font-medium text-white shadow-lg"></div>
+	</div>
+
+	<script
+		type="application/json"
+		id="caja-settings-json"
+		set:html={safeJsonForScript(businessSettings)}
+	/>
+	<div
+		id="printable-cut"
+		class={`hidden print:block print:p-2 print:font-mono print:text-xs print:text-black ${
+			businessSettings.ticket_width === '58mm' ? 'print:w-[58mm]' : 'print:w-[80mm]'
+		}`}
+	></div>
 
 	<script>
+		import { escapeHtml as esc } from '../lib/http';
+
+		const cutEl = document.getElementById('printable-cut');
+		const cutSettingsEl = document.getElementById('caja-settings-json');
+		const biz = cutSettingsEl?.textContent
+			? JSON.parse(cutSettingsEl.textContent)
+			: { business_name: 'Kaja+', address: null, phone: null, tax_id: null };
+		const fmtCutMoney = (n: number) =>
+			new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' }).format(n);
+		const fmtCutDate = (iso?: string | null) =>
+			iso
+				? new Intl.DateTimeFormat('es-MX', { dateStyle: 'short', timeStyle: 'short' }).format(
+						new Date(iso)
+					)
+				: 'N/D';
+
+		function printCut(cut: {
+			kind?: string;
+			owner?: string;
+			closed_by?: string | null;
+			opened_at?: string | null;
+			closed_at?: string | null;
+			opening_amount?: number;
+			cash_sales?: number;
+			other_sales?: number;
+			ingresos?: number;
+			retiros?: number;
+			expected_amount?: number;
+			counted_amount?: number | null;
+			difference?: number | null;
+		}) {
+			if (!cutEl) return;
+			const isZ = cut.kind === 'Z';
+			const diff = Number(cut.difference ?? 0);
+			cutEl.innerHTML = `
+				<div style="text-align:center;margin-bottom:8px;">
+					<div style="font-size:16px;font-weight:700;">${esc(biz.business_name || 'Kaja+')}</div>
+					${biz.address ? `<div style="font-size:10px;">${esc(biz.address)}</div>` : ''}
+					${biz.phone ? `<div style="font-size:10px;">Tel: ${esc(biz.phone)}</div>` : ''}
+					<div style="font-weight:700;margin-top:4px;">CORTE ${isZ ? 'Z (CIERRE)' : 'X (PARCIAL)'}</div>
+					<div>Impreso: ${esc(fmtCutDate(new Date().toISOString()))}</div>
+				</div>
+				<hr style="border:none;border-top:1px dashed #64748b;margin:8px 0;" />
+				<div><strong>Responsable:</strong> ${esc(cut.owner || 'Usuario')}</div>
+				${cut.closed_by ? `<div><strong>Cerró:</strong> ${esc(cut.closed_by)}</div>` : ''}
+				<div><strong>Apertura:</strong> ${esc(fmtCutDate(cut.opened_at))}</div>
+				${isZ ? `<div><strong>Cierre:</strong> ${esc(fmtCutDate(cut.closed_at))}</div>` : ''}
+				<hr style="border:none;border-top:1px dashed #64748b;margin:8px 0;" />
+				<div style="display:flex;justify-content:space-between;"><span>Fondo inicial:</span><span>${fmtCutMoney(Number(cut.opening_amount ?? 0))}</span></div>
+				${!isZ ? `<div style="display:flex;justify-content:space-between;"><span>Ventas efectivo:</span><span>${fmtCutMoney(Number(cut.cash_sales ?? 0))}</span></div>` : ''}
+				${!isZ ? `<div style="display:flex;justify-content:space-between;"><span>Otros medios:</span><span>${fmtCutMoney(Number(cut.other_sales ?? 0))}</span></div>` : ''}
+				${!isZ ? `<div style="display:flex;justify-content:space-between;"><span>Ingresos:</span><span>+${fmtCutMoney(Number(cut.ingresos ?? 0))}</span></div>` : ''}
+				${!isZ ? `<div style="display:flex;justify-content:space-between;"><span>Retiros:</span><span>-${fmtCutMoney(Number(cut.retiros ?? 0))}</span></div>` : ''}
+				<div style="display:flex;justify-content:space-between;font-weight:700;margin-top:4px;"><span>Esperado:</span><span>${fmtCutMoney(Number(cut.expected_amount ?? 0))}</span></div>
+				${isZ ? `<div style="display:flex;justify-content:space-between;font-weight:700;"><span>Contado:</span><span>${fmtCutMoney(Number(cut.counted_amount ?? 0))}</span></div>` : ''}
+				${isZ ? `<div style="display:flex;justify-content:space-between;font-weight:700;"><span>Diferencia:</span><span>${diff > 0 ? '+' : ''}${fmtCutMoney(diff)}</span></div>` : ''}
+			`;
+			window.print();
+		}
+
+		document.getElementById('print-cut-x-btn')?.addEventListener('click', (e) => {
+			const btn = e.currentTarget as HTMLButtonElement;
+			printCut(JSON.parse(btn.dataset.cut ?? '{}'));
+		});
+		document.querySelectorAll<HTMLButtonElement>('[data-print-cut-z]').forEach((btn) => {
+			btn.addEventListener('click', () => {
+				printCut(JSON.parse(btn.dataset.cut ?? '{}'));
+			});
+		});
+
 		const openModal = (id: string) => {
 			const el = document.getElementById(id);
 			el?.classList.remove('hidden');
