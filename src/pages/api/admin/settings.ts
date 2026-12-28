@@ -1,4 +1,5 @@
 import type { APIRoute } from 'astro';
+import { logAuditEvent } from '../../../lib/audit';
 import { getBusinessSettings } from '../../../lib/settings';
 import { json, mapPgErrorStatus, PHONE_REGEX, requireAdmin } from '../../../lib/http';
 
@@ -23,6 +24,13 @@ export const PATCH: APIRoute = async ({ request, locals }) => {
 		? String(body.ticket_footer).trim().slice(0, 240)
 		: null;
 	const ticketWidth = body?.ticket_width === '58mm' ? '58mm' : '80mm';
+	const taxEnabled = Boolean(body?.tax_enabled);
+	const rawTaxRate =
+		body?.default_tax_rate === undefined ||
+		body?.default_tax_rate === null ||
+		String(body.default_tax_rate).trim() === ''
+			? 16
+			: Number(body.default_tax_rate);
 
 	if (!businessName) {
 		return json({ error: 'El nombre del negocio es obligatorio.' }, 400);
@@ -30,6 +38,10 @@ export const PATCH: APIRoute = async ({ request, locals }) => {
 	if (phone && !PHONE_REGEX.test(phone)) {
 		return json({ error: 'El formato del teléfono no es válido.' }, 400);
 	}
+	if (!Number.isFinite(rawTaxRate) || rawTaxRate < 0 || rawTaxRate > 100) {
+		return json({ error: 'La tasa de IVA por defecto debe estar entre 0 y 100.' }, 400);
+	}
+	const defaultTaxRate = Math.round(rawTaxRate * 100) / 100;
 
 	const { data, error } = await locals.supabase
 		.from('business_settings')
@@ -42,12 +54,16 @@ export const PATCH: APIRoute = async ({ request, locals }) => {
 				tax_id: taxId,
 				ticket_footer: ticketFooter,
 				ticket_width: ticketWidth,
+				tax_enabled: taxEnabled,
+				default_tax_rate: defaultTaxRate,
 				updated_by: locals.user!.id,
 				updated_at: new Date().toISOString(),
 			},
 			{ onConflict: 'id' }
 		)
-		.select('id, business_name, address, phone, tax_id, ticket_footer, ticket_width, updated_at')
+		.select(
+			'id, business_name, address, phone, tax_id, ticket_footer, ticket_width, tax_enabled, default_tax_rate, updated_at'
+		)
 		.single();
 
 	if (error) {
@@ -62,6 +78,18 @@ export const PATCH: APIRoute = async ({ request, locals }) => {
 			status
 		);
 	}
+
+	await logAuditEvent(locals, {
+		action: 'settings.update',
+		entityType: 'business_settings',
+		entityId: '1',
+		details: {
+			business_name: data.business_name,
+			tax_enabled: data.tax_enabled,
+			default_tax_rate: data.default_tax_rate,
+			ticket_width: data.ticket_width,
+		},
+	});
 
 	return json({ ok: true, settings: data }, 200);
 };

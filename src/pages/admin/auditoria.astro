@@ -1,0 +1,313 @@
+---
+import AppLayout from '../../layouts/AppLayout.astro';
+import Pagination from '../../components/Pagination.astro';
+import { formatDateTime } from '../../lib/format';
+import { getPageSize } from '../../lib/http';
+
+const user = Astro.locals.user;
+const profile = Astro.locals.profile;
+
+if (!user) {
+	return Astro.redirect('/login', 302);
+}
+
+if (profile?.role !== 'admin') {
+	return Astro.redirect('/dashboard', 302);
+}
+
+const ENTITY_OPTIONS = [
+	{ value: 'all', label: 'Todas las entidades' },
+	{ value: 'user', label: 'Usuarios' },
+	{ value: 'product', label: 'Productos' },
+	{ value: 'sale', label: 'Ventas' },
+	{ value: 'sale_return', label: 'Devoluciones' },
+	{ value: 'purchase', label: 'Compras' },
+	{ value: 'business_settings', label: 'Configuración' },
+] as const;
+
+const ENTITY_LABELS: Record<string, string> = {
+	user: 'Usuario',
+	product: 'Producto',
+	sale: 'Venta',
+	sale_return: 'Devolución',
+	purchase: 'Compra',
+	business_settings: 'Configuración',
+};
+
+const VALID_ENTITIES = new Set<string>(ENTITY_OPTIONS.map((o) => o.value));
+
+const rawEntityType = Astro.url.searchParams.get('entity_type')?.trim() ?? 'all';
+const entityType = VALID_ENTITIES.has(rawEntityType) ? rawEntityType : 'all';
+const actionQuery = Astro.url.searchParams.get('action')?.trim() ?? '';
+
+const rawPage = Number(Astro.url.searchParams.get('page') ?? 1);
+const page = Number.isInteger(rawPage) && rawPage >= 1 ? rawPage : 1;
+const pageSize = getPageSize();
+const fromIdx = (page - 1) * pageSize;
+const toIdx = fromIdx + pageSize - 1;
+
+let query = Astro.locals.supabase
+	.from('audit_logs')
+	.select(
+		'id, actor_id, action, entity_type, entity_id, details, created_at, profiles:actor_id(full_name, username, email)',
+		{ count: 'exact' }
+	)
+	.order('created_at', { ascending: false })
+	.range(fromIdx, toIdx);
+
+if (entityType !== 'all') {
+	query = query.eq('entity_type', entityType);
+}
+
+if (actionQuery) {
+	const safeAction = actionQuery.replace(/[%_(),]/g, '').trim();
+	if (safeAction) {
+		query = query.ilike('action', `%${safeAction}%`);
+	}
+}
+
+const { data: logsData, error, count } = await query;
+
+interface ProfileRef {
+	full_name?: string | null;
+	username?: string | null;
+	email?: string | null;
+}
+
+interface AuditLogRow {
+	id: string;
+	actor_id: string | null;
+	action: string;
+	entity_type: string;
+	entity_id: string | null;
+	details: Record<string, unknown> | null;
+	created_at: string;
+	profiles?: ProfileRef | ProfileRef[] | null;
+}
+
+const logs = (logsData ?? []) as unknown as AuditLogRow[];
+const totalItems = count ?? logs.length;
+
+const getActorLabel = (ref?: ProfileRef | ProfileRef[] | null) => {
+	const p = Array.isArray(ref) ? ref[0] : ref;
+	if (!p) return 'Sistema';
+	if (p.full_name?.trim()) return p.full_name.trim();
+	if (p.username?.trim()) return `@${p.username.trim()}`;
+	if (p.email?.trim()) return p.email.trim();
+	return 'Sistema';
+};
+
+const getActionBadgeClass = (action: string) => {
+	if (action.includes('cancel') || action.includes('delete') || action.includes('return')) {
+		return 'border-red-200 bg-red-50 text-red-700';
+	}
+	if (action.includes('create')) {
+		return 'border-emerald-200 bg-emerald-50 text-emerald-700';
+	}
+	if (action.includes('update') || action.includes('settings')) {
+		return 'border-amber-200 bg-amber-50 text-amber-800';
+	}
+	return 'border-kaja-primary/20 bg-kaja-primary/10 text-kaja-primary';
+};
+
+const shortEntityId = (id?: string | null) => {
+	if (!id) return null;
+	return id.length > 12 ? `${id.slice(0, 8)}…` : id;
+};
+
+const DETAIL_KEY_LABELS: Record<string, string> = {
+	business_name: 'Negocio',
+	tax_enabled: 'IVA activo',
+	default_tax_rate: 'IVA %',
+	ticket_width: 'Ticket',
+	name: 'Nombre',
+	sale_price: 'Precio venta',
+	cost_price: 'Costo',
+	is_active: 'Activo',
+	email: 'Correo',
+	username: 'Usuario',
+	full_name: 'Nombre',
+	role: 'Rol',
+	password_reset: 'Contraseña restablecida',
+	folio: 'Folio',
+	total: 'Total',
+	reason: 'Motivo',
+};
+
+const formatDetailValue = (value: unknown): string => {
+	if (typeof value === 'boolean') return value ? 'Sí' : 'No';
+	if (value === null || value === undefined || value === '') return '—';
+	if (typeof value === 'object') return JSON.stringify(value);
+	return String(value);
+};
+
+const formatDetails = (details?: Record<string, unknown> | null): Array<{ label: string; value: string }> => {
+	if (!details || typeof details !== 'object') return [];
+	return Object.entries(details)
+		.filter(([, val]) => val !== undefined)
+		.slice(0, 8)
+		.map(([key, val]) => ({
+			label: DETAIL_KEY_LABELS[key] ?? key,
+			value: formatDetailValue(val),
+		}));
+};
+---
+
+<AppLayout title="Kaja+ | Auditoría" pageTitle="Registro de auditoría">
+	<div class="mb-6">
+		<h1 class="text-2xl font-bold tracking-tight text-slate-900">Registro de auditoría</h1>
+		<p class="mt-1 text-sm text-slate-500">
+			Historial de cambios administrativos, precios, usuarios, ventas y configuración del negocio.
+		</p>
+	</div>
+
+	<!-- Filtros -->
+	<form
+		method="GET"
+		action="/admin/auditoria"
+		class="mb-6 flex flex-wrap items-end gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs"
+	>
+		<div>
+			<label for="entity_type" class="mb-1 block text-xs font-semibold text-slate-600">
+				Entidad
+			</label>
+			<select
+				id="entity_type"
+				name="entity_type"
+				class="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-kaja-primary focus:outline-none focus:ring-2 focus:ring-kaja-primary/20"
+			>
+				{ENTITY_OPTIONS.map((opt) => (
+					<option value={opt.value} selected={entityType === opt.value}>
+						{opt.label}
+					</option>
+				))}
+			</select>
+		</div>
+
+		<div class="min-w-[220px] flex-1 sm:max-w-xs">
+			<label for="action" class="mb-1 block text-xs font-semibold text-slate-600">
+				Acción
+			</label>
+			<input
+				id="action"
+				name="action"
+				type="search"
+				value={actionQuery}
+				placeholder="Ej. user.update, product.update..."
+				class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-kaja-primary focus:bg-white focus:outline-none focus:ring-2 focus:ring-kaja-primary/20"
+			/>
+		</div>
+
+		<button
+			type="submit"
+			class="rounded-xl bg-kaja-primary px-4 py-2 text-sm font-semibold text-white transition hover:bg-kaja-primary-light"
+		>
+			Filtrar
+		</button>
+
+		{(entityType !== 'all' || actionQuery) && (
+			<a
+				href="/admin/auditoria"
+				class="rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50"
+			>
+				Limpiar
+			</a>
+		)}
+	</form>
+
+	{error && (
+		<div class="mb-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+			No se pudo cargar el historial de auditoría. Intenta recargar la página.
+		</div>
+	)}
+
+	<!-- Tabla -->
+	<section class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
+		<div class="overflow-x-auto">
+			<table class="min-w-full divide-y divide-slate-200 text-sm">
+				<thead class="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
+					<tr>
+						<th class="px-4 py-3.5">Fecha</th>
+						<th class="px-4 py-3.5">Actor</th>
+						<th class="px-4 py-3.5">Acción</th>
+						<th class="px-4 py-3.5">Entidad</th>
+						<th class="px-4 py-3.5">Detalles</th>
+					</tr>
+				</thead>
+				<tbody class="divide-y divide-slate-100 bg-white">
+					{logs.map((row) => {
+						const detailEntries = formatDetails(row.details);
+						const shortId = shortEntityId(row.entity_id);
+						return (
+							<tr class="align-top transition hover:bg-slate-50/70">
+								<td class="whitespace-nowrap px-4 py-3.5 font-mono text-xs tabular-nums text-slate-600">
+									{formatDateTime(row.created_at)}
+								</td>
+								<td class="whitespace-nowrap px-4 py-3.5 font-medium text-slate-900">
+									{getActorLabel(row.profiles)}
+								</td>
+								<td class="whitespace-nowrap px-4 py-3.5">
+									<span
+										class={`inline-flex rounded-full border px-2.5 py-0.5 font-mono text-xs font-semibold ${getActionBadgeClass(row.action)}`}
+									>
+										{row.action}
+									</span>
+								</td>
+								<td class="whitespace-nowrap px-4 py-3.5 text-xs text-slate-700">
+									<span class="font-semibold">
+										{ENTITY_LABELS[row.entity_type] ?? row.entity_type}
+									</span>
+									{shortId && (
+										<span
+											class="ml-1.5 rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] text-slate-500"
+											title={row.entity_id ?? ''}
+										>
+											{shortId}
+										</span>
+									)}
+								</td>
+								<td class="px-4 py-3.5 text-xs text-slate-600">
+									{detailEntries.length > 0 ? (
+										<div class="flex flex-wrap gap-1.5">
+											{detailEntries.map((item) => (
+												<span class="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-0.5">
+													<span class="font-semibold text-slate-700">{item.label}:</span>
+													<span class="max-w-[200px] truncate text-slate-600" title={item.value}>
+														{item.value}
+													</span>
+												</span>
+											))}
+										</div>
+									) : (
+										<span class="text-slate-400">Sin detalles adicionales</span>
+									)}
+								</td>
+							</tr>
+						);
+					})}
+				</tbody>
+			</table>
+		</div>
+
+		{logs.length === 0 && (
+			<div class="px-6 py-12 text-center">
+				<p class="text-sm font-semibold text-slate-700">No hay eventos de auditoría</p>
+				<p class="mt-1 text-xs text-slate-500">
+					No se encontraron registros con los filtros aplicados.
+				</p>
+			</div>
+		)}
+	</section>
+
+	<Pagination
+		page={page}
+		pageSize={pageSize}
+		totalItems={totalItems}
+		basePath="/admin/auditoria"
+		itemLabel="eventos"
+		extraParams={{
+			entity_type: entityType !== 'all' ? entityType : undefined,
+			action: actionQuery || undefined,
+		}}
+	/>
+</AppLayout>

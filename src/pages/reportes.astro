@@ -1,8 +1,14 @@
 ---
 import AppLayout from '../layouts/AppLayout.astro';
-import { formatCurrency, formatQuantity } from '../lib/catalog';
-
-import { getDateRangeBoundsIso, getDateStringInTimeZone } from '../lib/format';
+import {
+	MOVEMENT_TYPE_LABELS,
+	PAYMENT_METHOD_LABELS,
+	formatCurrency,
+	formatQuantity,
+	type MovementType,
+	type PaymentMethod,
+} from '../lib/catalog';
+import { getAppTimeZone, getDateRangeBoundsIso, getDateStringInTimeZone } from '../lib/format';
 import { isValidDateParam } from '../lib/http';
 
 const user = Astro.locals.user;
@@ -28,90 +34,90 @@ const toDate = dateRangeInverted ? rawFrom : rawTo;
 const { startIso } = getDateRangeBoundsIso(fromDate);
 const { endIso } = getDateRangeBoundsIso(toDate);
 
-const { data: salesData, error } = await Astro.locals.supabase
-	.from('sales')
-	.select(
-		'id, folio, subtotal, discount, total, payment_method, status, created_at, sale_items(product_id, product_name, quantity, unit_cost, unit_price, line_total, products(cost_price))'
-	)
-	.gte('created_at', startIso)
-	.lte('created_at', endIso)
-	.order('created_at', { ascending: false });
-
-interface SaleItemReport {
-	product_id: string;
-	product_name: string;
-	quantity: number;
-	unit_cost?: number;
-	unit_price: number;
-	line_total: number;
-	products?: { cost_price: number } | null;
+interface SalesReportSummary {
+	kpis: {
+		sales_count: number;
+		total_revenue: number;
+		total_tax: number;
+		total_discount: number;
+		total_cost: number;
+	};
+	daily: Array<{ day: string; count: number; total: number }>;
+	by_method: Array<{ method: string; count: number; total: number }>;
+	by_cashier: Array<{ cashier_id: string; cashier_name: string; count: number; total: number }>;
+	top_products: Array<{ product_id: string; name: string; qty: number; revenue: number; cost: number }>;
+	inventory: {
+		active_products: number;
+		total_units: number;
+		cost_value: number;
+		retail_value: number;
+		low_stock_count: number;
+	};
+	shrinkage: Array<{ type: string; count: number; total_qty: number; estimated_cost: number }>;
 }
 
-interface SaleReport {
-	id: string;
-	total: number;
-	status: 'completada' | 'cancelada';
-	created_at: string;
-	sale_items?: SaleItemReport[];
-}
+// El RPC agrega métricas del periodo en SQL usando el unit_cost histórico de sale_items.
+const { data: rpcData, error } = await Astro.locals.supabase.rpc('get_sales_report_summary', {
+	p_start: startIso,
+	p_end: endIso,
+	p_tz: getAppTimeZone(),
+});
 
-const allSales = (salesData ?? []) as unknown as SaleReport[];
-const completedSales = allSales.filter((s) => s.status === 'completada');
+const summary = (rpcData ?? null) as SalesReportSummary | null;
 
-const totalRevenue = completedSales.reduce((sum, s) => sum + Number(s.total ?? 0), 0);
-const averageTicket = completedSales.length > 0 ? totalRevenue / completedSales.length : 0;
-
-// Ventas por día
-const dailyMap = new Map<string, { total: number; count: number }>();
-// Ranking de productos + margen básico
-const productStats = new Map<
-	string,
-	{ name: string; qty: number; revenue: number; cost: number }
->();
-
-let totalEstimatedCost = 0;
-
-for (const sale of completedSales) {
-	const day = sale.created_at.slice(0, 10);
-	const prevDay = dailyMap.get(day) ?? { total: 0, count: 0 };
-	prevDay.total += Number(sale.total ?? 0);
-	prevDay.count += 1;
-	dailyMap.set(day, prevDay);
-
-	for (const item of sale.sale_items ?? []) {
-		const qty = Number(item.quantity ?? 0);
-		const revenue = Number(item.line_total ?? 0);
-		const unitCost =
-			Number(item.unit_cost) > 0
-				? Number(item.unit_cost)
-				: Number(item.products?.cost_price ?? 0);
-		const cost = unitCost * qty;
-		totalEstimatedCost += cost;
-
-		const prev = productStats.get(item.product_id) ?? {
-			name: item.product_name,
-			qty: 0,
-			revenue: 0,
-			cost: 0,
-		};
-		prev.qty += qty;
-		prev.revenue += revenue;
-		prev.cost += cost;
-		productStats.set(item.product_id, prev);
-	}
-}
-
-const estimatedProfit = totalRevenue - totalEstimatedCost;
+const salesCount = Number(summary?.kpis?.sales_count ?? 0);
+const totalRevenue = Number(summary?.kpis?.total_revenue ?? 0);
+const totalTax = Number(summary?.kpis?.total_tax ?? 0);
+const totalDiscount = Number(summary?.kpis?.total_discount ?? 0);
+const totalCost = Number(summary?.kpis?.total_cost ?? 0);
+const averageTicket = salesCount > 0 ? totalRevenue / salesCount : 0;
+const estimatedProfit = totalRevenue - totalCost;
 const marginPct = totalRevenue > 0 ? (estimatedProfit / totalRevenue) * 100 : 0;
 
-const dailyRows = Array.from(dailyMap.entries()).sort((a, b) => b[0].localeCompare(a[0]));
-const maxDailyTotal = Math.max(1, ...dailyRows.map(([, d]) => d.total));
+const dailyRows = [...(summary?.daily ?? [])].sort((a, b) => b.day.localeCompare(a.day));
+const maxDailyTotal = Math.max(1, ...dailyRows.map((d) => Number(d.total ?? 0)));
 
-const topProducts = Array.from(productStats.values())
-	.sort((a, b) => b.revenue - a.revenue)
-	.slice(0, 15);
+const byMethod = [...(summary?.by_method ?? [])].sort(
+	(a, b) => Number(b.total ?? 0) - Number(a.total ?? 0)
+);
+const totalByMethod = Math.max(
+	1,
+	byMethod.reduce((sum, m) => sum + Number(m.total ?? 0), 0)
+);
 
-const csvHref = `/api/reports-csv?from=${encodeURIComponent(fromDate)}&to=${encodeURIComponent(toDate)}`;
+const byCashier = [...(summary?.by_cashier ?? [])].sort(
+	(a, b) => Number(b.total ?? 0) - Number(a.total ?? 0)
+);
+
+const topProducts = [...(summary?.top_products ?? [])]
+	.sort((a, b) => Number(b.revenue ?? 0) - Number(a.revenue ?? 0))
+	.slice(0, 20);
+
+const inventory = {
+	active_products: Number(summary?.inventory?.active_products ?? 0),
+	total_units: Number(summary?.inventory?.total_units ?? 0),
+	cost_value: Number(summary?.inventory?.cost_value ?? 0),
+	retail_value: Number(summary?.inventory?.retail_value ?? 0),
+	low_stock_count: Number(summary?.inventory?.low_stock_count ?? 0),
+};
+const potentialProfit = inventory.retail_value - inventory.cost_value;
+
+const shrinkageRows = summary?.shrinkage ?? [];
+const totalShrinkageCost = shrinkageRows.reduce(
+	(sum, row) => sum + Number(row.estimated_cost ?? 0),
+	0
+);
+
+const queryRange = `from=${encodeURIComponent(fromDate)}&to=${encodeURIComponent(toDate)}`;
+const salesCsvHref = `/api/reports-csv?${queryRange}`;
+const movementsCsvHref = `/api/inventory-movements-csv?${queryRange}`;
+const registersCsvHref = `/api/cash-registers-csv?${queryRange}`;
+
+const getMethodLabel = (method: string) =>
+	PAYMENT_METHOD_LABELS[method as PaymentMethod] ?? method;
+
+const getMovementLabel = (type: string) =>
+	MOVEMENT_TYPE_LABELS[type as MovementType] ?? type;
 ---
 
 <AppLayout title="Kaja+ | Reportes" pageTitle="Reportes">
@@ -119,19 +125,39 @@ const csvHref = `/api/reports-csv?from=${encodeURIComponent(fromDate)}&to=${enco
 		<div>
 			<h1 class="text-2xl font-bold tracking-tight text-slate-900">Reportes</h1>
 			<p class="mt-1 text-sm text-slate-500">
-				Resumen de ventas por periodo, productos más vendidos, márgenes estimados y exportación CSV.
+				Resumen ejecutivo de ventas, métodos de pago, desempeño por cajero, inventario y mermas.
 			</p>
 		</div>
 
-		<a
-			href={csvHref}
-			class="inline-flex items-center gap-2 rounded-xl bg-kaja-primary px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-kaja-primary-light"
-		>
-			<svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-				<path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" />
-			</svg>
-			Exportar CSV
-		</a>
+		<div class="flex flex-wrap items-center gap-2">
+			<a
+				href={salesCsvHref}
+				class="inline-flex items-center gap-2 rounded-xl bg-kaja-primary px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-kaja-primary-light"
+			>
+				<svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+					<path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" />
+				</svg>
+				CSV Ventas
+			</a>
+			<a
+				href={movementsCsvHref}
+				class="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-700 shadow-xs transition hover:border-kaja-primary hover:text-kaja-primary"
+			>
+				<svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+					<path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" />
+				</svg>
+				CSV Movimientos
+			</a>
+			<a
+				href={registersCsvHref}
+				class="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-700 shadow-xs transition hover:border-kaja-primary hover:text-kaja-primary"
+			>
+				<svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+					<path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" />
+				</svg>
+				CSV Cortes de caja
+			</a>
+		</div>
 	</div>
 
 	<!-- Filtro de periodo -->
@@ -157,7 +183,7 @@ const csvHref = `/api/reports-csv?from=${encodeURIComponent(fromDate)}&to=${enco
 
 	{error && (
 		<div class="mb-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
-			No se pudieron cargar los datos de reportes.
+			No se pudieron cargar los datos de reportes. Intenta nuevamente.
 		</div>
 	)}
 
@@ -169,7 +195,8 @@ const csvHref = `/api/reports-csv?from=${encodeURIComponent(fromDate)}&to=${enco
 				{formatCurrency(totalRevenue)}
 			</p>
 			<p class="mt-0.5 text-xs text-slate-400">
-				{completedSales.length} {completedSales.length === 1 ? 'venta completada' : 'ventas completadas'}
+				{salesCount} {salesCount === 1 ? 'venta completada' : 'ventas completadas'}
+				{totalDiscount > 0 ? ` · Desc. ${formatCurrency(totalDiscount)}` : ''}
 			</p>
 		</div>
 		<div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
@@ -177,40 +204,46 @@ const csvHref = `/api/reports-csv?from=${encodeURIComponent(fromDate)}&to=${enco
 			<p class="mt-2 font-mono text-2xl font-bold text-slate-900 tabular-nums">
 				{formatCurrency(averageTicket)}
 			</p>
+			<p class="mt-0.5 text-xs text-slate-400">Promedio por venta</p>
 		</div>
 		<div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
 			<p class="text-xs font-medium uppercase tracking-wider text-slate-500">Utilidad estimada</p>
 			<p class="mt-2 font-mono text-2xl font-bold text-emerald-700 tabular-nums">
 				{formatCurrency(estimatedProfit)}
 			</p>
-			<p class="mt-0.5 text-xs text-slate-400">Costo histórico registrado</p>
+			<p class="mt-0.5 text-xs font-semibold text-kaja-accent-dark tabular-nums">
+				Margen bruto: {marginPct.toFixed(1)}%
+			</p>
 		</div>
 		<div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-			<p class="text-xs font-medium uppercase tracking-wider text-slate-500">Margen bruto</p>
-			<p class="mt-2 font-mono text-2xl font-bold text-kaja-accent-dark tabular-nums">
-				{marginPct.toFixed(1)}%
+			<p class="text-xs font-medium uppercase tracking-wider text-slate-500">IVA incluido desglosado</p>
+			<p class="mt-2 font-mono text-2xl font-bold text-slate-900 tabular-nums">
+				{formatCurrency(totalTax)}
 			</p>
+			<p class="mt-0.5 text-xs text-slate-400">Calculado en ventas del periodo</p>
 		</div>
 	</section>
 
-	<div class="grid gap-6 lg:grid-cols-2">
-		<!-- Ventas por día -->
+	<!-- Ventas por día y Top productos -->
+	<div class="mb-6 grid gap-6 lg:grid-cols-2">
 		<section class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
 			<div class="border-b border-slate-100 px-5 py-4">
 				<h2 class="text-base font-semibold text-slate-900">Ventas por día</h2>
 			</div>
 			{dailyRows.length > 0 ? (
 				<ul class="divide-y divide-slate-100 p-2">
-					{dailyRows.map(([day, stats]) => {
-						const pct = Math.max(4, Math.round((stats.total / maxDailyTotal) * 100));
+					{dailyRows.map((stats) => {
+						const total = Number(stats.total ?? 0);
+						const count = Number(stats.count ?? 0);
+						const pct = Math.max(4, Math.round((total / maxDailyTotal) * 100));
 						return (
 							<li class="px-3 py-2.5">
 								<div class="mb-1 flex items-center justify-between text-xs">
 									<span class="font-medium text-slate-700 tabular-nums">
-										{day} ({stats.count} {stats.count === 1 ? 'venta' : 'ventas'})
+										{stats.day} ({count} {count === 1 ? 'venta' : 'ventas'})
 									</span>
 									<span class="font-mono font-bold text-slate-900 tabular-nums">
-										{formatCurrency(stats.total)}
+										{formatCurrency(total)}
 									</span>
 								</div>
 								<div class="h-2 w-full overflow-hidden rounded-full bg-slate-100">
@@ -225,10 +258,9 @@ const csvHref = `/api/reports-csv?from=${encodeURIComponent(fromDate)}&to=${enco
 			)}
 		</section>
 
-		<!-- Productos más vendidos -->
 		<section class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
 			<div class="border-b border-slate-100 px-5 py-4">
-				<h2 class="text-base font-semibold text-slate-900">Productos más vendidos</h2>
+				<h2 class="text-base font-semibold text-slate-900">Productos más vendidos (Top 20)</h2>
 			</div>
 			{topProducts.length > 0 ? (
 				<div class="overflow-x-auto">
@@ -243,8 +275,10 @@ const csvHref = `/api/reports-csv?from=${encodeURIComponent(fromDate)}&to=${enco
 						</thead>
 						<tbody class="divide-y divide-slate-100">
 							{topProducts.map((p) => {
-								const profit = p.revenue - p.cost;
-								const pct = p.revenue > 0 ? (profit / p.revenue) * 100 : 0;
+								const rev = Number(p.revenue ?? 0);
+								const cost = Number(p.cost ?? 0);
+								const profit = rev - cost;
+								const pct = rev > 0 ? (profit / rev) * 100 : 0;
 								return (
 									<tr>
 										<td class="px-4 py-3 font-semibold text-slate-900">{p.name}</td>
@@ -252,7 +286,7 @@ const csvHref = `/api/reports-csv?from=${encodeURIComponent(fromDate)}&to=${enco
 											{formatQuantity(p.qty)}
 										</td>
 										<td class="whitespace-nowrap px-4 py-3 text-right font-mono text-xs font-semibold tabular-nums text-slate-900">
-											{formatCurrency(p.revenue)}
+											{formatCurrency(rev)}
 										</td>
 										<td class="whitespace-nowrap px-4 py-3 text-right font-mono text-xs font-semibold tabular-nums text-emerald-700">
 											{pct.toFixed(1)}%
@@ -265,6 +299,186 @@ const csvHref = `/api/reports-csv?from=${encodeURIComponent(fromDate)}&to=${enco
 				</div>
 			) : (
 				<p class="px-5 py-10 text-center text-sm text-slate-500">Sin productos vendidos en este periodo.</p>
+			)}
+		</section>
+	</div>
+
+	<!-- Ventas por método de pago y por cajero -->
+	<div class="mb-6 grid gap-6 lg:grid-cols-2">
+		<section class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
+			<div class="border-b border-slate-100 px-5 py-4">
+				<h2 class="text-base font-semibold text-slate-900">Ventas por método de pago</h2>
+			</div>
+			{byMethod.length > 0 ? (
+				<ul class="divide-y divide-slate-100 p-2">
+					{byMethod.map((m) => {
+						const total = Number(m.total ?? 0);
+						const count = Number(m.count ?? 0);
+						const share = (total / totalByMethod) * 100;
+						const barPct = Math.max(4, Math.round(share));
+						return (
+							<li class="px-3 py-3">
+								<div class="mb-1 flex items-center justify-between text-xs">
+									<span class="font-semibold text-slate-800">
+										{getMethodLabel(m.method)}
+										<span class="ml-1.5 font-normal text-slate-500">
+											({count} {count === 1 ? 'operación' : 'operaciones'} · {share.toFixed(1)}%)
+										</span>
+									</span>
+									<span class="font-mono font-bold text-slate-900 tabular-nums">
+										{formatCurrency(total)}
+									</span>
+								</div>
+								<div class="h-2 w-full overflow-hidden rounded-full bg-slate-100">
+									<div class="h-full rounded-full bg-kaja-accent" style={`width:${barPct}%`}></div>
+								</div>
+							</li>
+						);
+					})}
+				</ul>
+			) : (
+				<p class="px-5 py-10 text-center text-sm text-slate-500">Sin pagos registrados en este periodo.</p>
+			)}
+		</section>
+
+		<section class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
+			<div class="border-b border-slate-100 px-5 py-4">
+				<h2 class="text-base font-semibold text-slate-900">Ventas por cajero</h2>
+			</div>
+			{byCashier.length > 0 ? (
+				<div class="overflow-x-auto">
+					<table class="min-w-full divide-y divide-slate-200 text-sm">
+						<thead class="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
+							<tr>
+								<th class="px-4 py-3">Cajero</th>
+								<th class="px-4 py-3 text-right">Ventas</th>
+								<th class="px-4 py-3 text-right">Ticket prom.</th>
+								<th class="px-4 py-3 text-right">Total</th>
+							</tr>
+						</thead>
+						<tbody class="divide-y divide-slate-100">
+							{byCashier.map((c) => {
+								const total = Number(c.total ?? 0);
+								const count = Number(c.count ?? 0);
+								const avg = count > 0 ? total / count : 0;
+								return (
+									<tr>
+										<td class="px-4 py-3 font-semibold text-slate-900">
+											{c.cashier_name || 'Cajero'}
+										</td>
+										<td class="whitespace-nowrap px-4 py-3 text-right font-mono text-xs tabular-nums text-slate-600">
+											{count}
+										</td>
+										<td class="whitespace-nowrap px-4 py-3 text-right font-mono text-xs tabular-nums text-slate-600">
+											{formatCurrency(avg)}
+										</td>
+										<td class="whitespace-nowrap px-4 py-3 text-right font-mono text-xs font-semibold tabular-nums text-slate-900">
+											{formatCurrency(total)}
+										</td>
+									</tr>
+								);
+							})}
+						</tbody>
+					</table>
+				</div>
+			) : (
+				<p class="px-5 py-10 text-center text-sm text-slate-500">Sin ventas por cajero en este periodo.</p>
+			)}
+		</section>
+	</div>
+
+	<!-- Valoración de inventario actual y Mermas/ajustes -->
+	<div class="grid gap-6 lg:grid-cols-2">
+		<section class="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+			<div class="mb-4 flex items-center justify-between">
+				<div>
+					<h2 class="text-base font-semibold text-slate-900">Valoración de inventario actual</h2>
+					<p class="text-xs text-slate-500">Foto actual de productos activos en catálogo.</p>
+				</div>
+				<span class="rounded-full bg-kaja-primary/10 px-2.5 py-1 text-xs font-semibold text-kaja-primary tabular-nums">
+					{inventory.active_products} activos
+				</span>
+			</div>
+
+			<div class="grid gap-3 sm:grid-cols-2">
+				<div class="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+					<p class="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Valor a costo</p>
+					<p class="mt-1 font-mono text-lg font-bold text-slate-900 tabular-nums">
+						{formatCurrency(inventory.cost_value)}
+					</p>
+				</div>
+				<div class="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+					<p class="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Valor a venta</p>
+					<p class="mt-1 font-mono text-lg font-bold text-kaja-primary tabular-nums">
+						{formatCurrency(inventory.retail_value)}
+					</p>
+				</div>
+				<div class="rounded-xl border border-emerald-200 bg-emerald-50/60 p-3.5">
+					<p class="text-[11px] font-semibold uppercase tracking-wider text-emerald-700">Ganancia potencial</p>
+					<p class="mt-1 font-mono text-lg font-bold text-emerald-700 tabular-nums">
+						{formatCurrency(potentialProfit)}
+					</p>
+				</div>
+				<div class="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+					<p class="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Unidades / Stock bajo</p>
+					<p class="mt-1 font-mono text-lg font-bold text-slate-900 tabular-nums">
+						{formatQuantity(inventory.total_units)}
+					</p>
+					<p class={`text-xs font-medium ${inventory.low_stock_count > 0 ? 'text-kaja-accent-dark' : 'text-slate-500'}`}>
+						{inventory.low_stock_count} {inventory.low_stock_count === 1 ? 'producto en alerta' : 'productos en alerta'}
+					</p>
+				</div>
+			</div>
+		</section>
+
+		<section class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
+			<div class="flex items-center justify-between border-b border-slate-100 px-5 py-4">
+				<div>
+					<h2 class="text-base font-semibold text-slate-900">Mermas y ajustes del periodo</h2>
+					<p class="text-xs text-slate-500">Impacto estimado a costo registrado.</p>
+				</div>
+				{totalShrinkageCost > 0 && (
+					<span class="rounded-full border border-red-200 bg-red-50 px-2.5 py-1 font-mono text-xs font-semibold text-red-700 tabular-nums">
+						{formatCurrency(totalShrinkageCost)}
+					</span>
+				)}
+			</div>
+
+			{shrinkageRows.length > 0 ? (
+				<div class="overflow-x-auto">
+					<table class="min-w-full divide-y divide-slate-200 text-sm">
+						<thead class="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
+							<tr>
+								<th class="px-4 py-3">Tipo</th>
+								<th class="px-4 py-3 text-right">Movs.</th>
+								<th class="px-4 py-3 text-right">Cantidad</th>
+								<th class="px-4 py-3 text-right">Costo estimado</th>
+							</tr>
+						</thead>
+						<tbody class="divide-y divide-slate-100">
+							{shrinkageRows.map((row) => (
+								<tr>
+									<td class="px-4 py-3 font-semibold text-slate-900">
+										{getMovementLabel(row.type)}
+									</td>
+									<td class="whitespace-nowrap px-4 py-3 text-right font-mono text-xs tabular-nums text-slate-600">
+										{Number(row.count ?? 0)}
+									</td>
+									<td class="whitespace-nowrap px-4 py-3 text-right font-mono text-xs tabular-nums text-slate-600">
+										{formatQuantity(row.total_qty)}
+									</td>
+									<td class="whitespace-nowrap px-4 py-3 text-right font-mono text-xs font-semibold tabular-nums text-red-700">
+										{formatCurrency(row.estimated_cost)}
+									</td>
+								</tr>
+							))}
+						</tbody>
+					</table>
+				</div>
+			) : (
+				<p class="px-5 py-10 text-center text-sm text-slate-500">
+					Sin mermas ni ajustes registrados en este periodo.
+				</p>
 			)}
 		</section>
 	</div>

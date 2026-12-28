@@ -1,10 +1,11 @@
 import type { APIRoute } from 'astro';
+import { logAuditEvent } from '../../lib/audit';
 import { canManageCatalog } from '../../lib/auth';
 import { allowsDecimalQuantity, isLowStock, isValidQuantityForUnit, isValidUnit } from '../../lib/catalog';
 import { json, requireRole } from '../../lib/http';
 
 const PRODUCT_COLUMNS =
-	'id, category_id, sku, barcode, name, description, unit, cost_price, sale_price, stock, min_stock, is_active, created_at, updated_at, categories(id, name, is_active)';
+	'id, category_id, sku, barcode, name, description, unit, cost_price, sale_price, tax_rate, stock, min_stock, is_active, created_at, updated_at, categories(id, name, is_active)';
 
 const requireCatalogWrite = (locals: App.Locals) =>
 	requireRole(locals, ['admin', 'almacen'], 'Solo administrador o almacén pueden modificar productos.');
@@ -24,6 +25,17 @@ function parseNumber(value: unknown, fallback?: number): number | null {
 	const num = Number(value);
 	if (!Number.isFinite(num)) return null;
 	return num;
+}
+
+function parseOptionalTaxRate(value: unknown): { ok: true; value: number | null } | { ok: false } {
+	if (value === undefined || value === null || String(value).trim() === '') {
+		return { ok: true, value: null };
+	}
+	const num = Number(value);
+	if (!Number.isFinite(num) || num < 0 || num > 100) {
+		return { ok: false };
+	}
+	return { ok: true, value: Math.round(num * 100) / 100 };
 }
 
 function getDuplicateErrorMessage(details?: string | null, message?: string | null): string {
@@ -140,6 +152,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
 
 	const costPrice = parseNumber(body?.cost_price, 0);
 	const salePrice = parseNumber(body?.sale_price, 0);
+	const parsedTaxRate = parseOptionalTaxRate(body?.tax_rate);
 	const stock = parseNumber(body?.stock, 0);
 	const minStock = parseNumber(body?.min_stock, 0);
 
@@ -157,6 +170,9 @@ export const POST: APIRoute = async ({ request, locals }) => {
 	}
 	if (salePrice === null || salePrice < 0) {
 		return json({ error: 'El precio de venta debe ser un número mayor o igual a 0.' }, 400);
+	}
+	if (!parsedTaxRate.ok) {
+		return json({ error: 'La tasa de IVA debe estar entre 0 y 100 (o dejarse vacía).' }, 400);
 	}
 	if (stock === null) {
 		return json({ error: 'El stock inicial debe ser un número válido.' }, 400);
@@ -182,6 +198,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
 			unit,
 			cost_price: costPrice,
 			sale_price: salePrice,
+			tax_rate: parsedTaxRate.value,
 			stock,
 			min_stock: minStock,
 			is_active: true,
@@ -272,6 +289,14 @@ export const PATCH: APIRoute = async ({ request, locals }) => {
 		updates.sale_price = salePrice;
 	}
 
+	if (body?.tax_rate !== undefined) {
+		const parsedTaxRate = parseOptionalTaxRate(body.tax_rate);
+		if (!parsedTaxRate.ok) {
+			return json({ error: 'La tasa de IVA debe estar entre 0 y 100 (o dejarse vacía).' }, 400);
+		}
+		updates.tax_rate = parsedTaxRate.value;
+	}
+
 	if (body?.stock !== undefined) {
 		return json(
 			{
@@ -359,6 +384,24 @@ export const PATCH: APIRoute = async ({ request, locals }) => {
 
 	if (!data) {
 		return json({ error: 'Producto no encontrado.' }, 404);
+	}
+
+	if (
+		updates.sale_price !== undefined ||
+		updates.cost_price !== undefined ||
+		updates.is_active !== undefined
+	) {
+		const auditedFields: Record<string, unknown> = { name: data.name };
+		if (updates.sale_price !== undefined) auditedFields.sale_price = updates.sale_price;
+		if (updates.cost_price !== undefined) auditedFields.cost_price = updates.cost_price;
+		if (updates.is_active !== undefined) auditedFields.is_active = updates.is_active;
+
+		await logAuditEvent(locals, {
+			action: 'product.update',
+			entityType: 'product',
+			entityId: id,
+			details: auditedFields,
+		});
 	}
 
 	return json({ ok: true, product: data }, 200);

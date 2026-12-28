@@ -17,10 +17,11 @@ if (!user) {
 }
 
 const canWrite = canManageCatalog(profile?.role);
+const canExportCsv = profile?.role !== 'repartidor';
 
 const selectColumns = canWrite
-	? 'id, category_id, sku, barcode, name, description, unit, cost_price, sale_price, stock, min_stock, is_active, created_at, updated_at, categories(id, name, is_active)'
-	: 'id, category_id, sku, barcode, name, description, unit, sale_price, stock, min_stock, is_active, created_at, updated_at, categories(id, name, is_active)';
+	? 'id, category_id, sku, barcode, name, description, unit, cost_price, sale_price, tax_rate, stock, min_stock, is_active, created_at, updated_at, categories(id, name, is_active)'
+	: 'id, category_id, sku, barcode, name, description, unit, sale_price, tax_rate, stock, min_stock, is_active, created_at, updated_at, categories(id, name, is_active)';
 
 const [{ data: productsData, error }, { data: categoriesData }] = await Promise.all([
 	Astro.locals.supabase.from('products').select(selectColumns).order('name', { ascending: true }),
@@ -40,6 +41,7 @@ interface ProductRow {
 	unit: string;
 	cost_price?: number;
 	sale_price: number;
+	tax_rate?: number | null;
 	stock: number;
 	min_stock: number;
 	is_active: boolean;
@@ -66,15 +68,17 @@ const uncategorizedCount = productList.filter((p) => !p.category_id).length;
 		</div>
 
 		<div class="flex flex-wrap items-center gap-2.5">
-			<a
-				href="/api/products-csv"
-				class="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 shadow-xs transition hover:border-kaja-primary hover:text-kaja-primary"
-			>
-				<svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-					<path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" />
-				</svg>
-				Exportar CSV
-			</a>
+			{canExportCsv && (
+				<a
+					href="/api/products-csv"
+					class="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 shadow-xs transition hover:border-kaja-primary hover:text-kaja-primary"
+				>
+					<svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+						<path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" />
+					</svg>
+					Exportar CSV
+				</a>
+			)}
 
 			{canWrite && (
 				<button
@@ -305,6 +309,7 @@ const uncategorizedCount = productList.filter((p) => !p.category_id).length;
 													unit: prod.unit,
 													cost_price: prod.cost_price ?? 0,
 													sale_price: prod.sale_price,
+													tax_rate: prod.tax_rate ?? null,
 													stock: prod.stock,
 													min_stock: prod.min_stock,
 												})}
@@ -504,6 +509,21 @@ const uncategorizedCount = productList.filter((p) => !p.category_id).length;
 							</div>
 
 							<div class="sm:col-span-2">
+								<label for="prod-tax-rate" class="mb-1 block text-xs font-semibold text-slate-700">
+									IVA % (vacío = global, 0 = exento)
+								</label>
+								<input
+									type="number"
+									id="prod-tax-rate"
+									min="0"
+									max="100"
+									step="0.01"
+									placeholder="Vacío hereda tasa global; 0 = exento"
+									class="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-kaja-primary focus:outline-none focus:ring-2 focus:ring-kaja-primary/20"
+								/>
+							</div>
+
+							<div class="sm:col-span-2">
 								<label for="prod-description" class="mb-1 block text-xs font-semibold text-slate-700">
 									Descripción
 								</label>
@@ -647,6 +667,7 @@ const uncategorizedCount = productList.filter((p) => !p.category_id).length;
 		const stockInput = document.getElementById('prod-stock') as HTMLInputElement | null;
 		const stockHint = document.getElementById('prod-stock-hint');
 		const minStockInput = document.getElementById('prod-min-stock') as HTMLInputElement | null;
+		const taxRateInput = document.getElementById('prod-tax-rate') as HTMLInputElement | null;
 		const descInput = document.getElementById('prod-description') as HTMLTextAreaElement | null;
 		const formError = document.getElementById('form-error');
 		const saveBtn = document.getElementById('save-product-btn') as HTMLButtonElement | null;
@@ -661,6 +682,7 @@ const uncategorizedCount = productList.filter((p) => !p.category_id).length;
 			unit: string;
 			cost_price: number;
 			sale_price: number;
+			tax_rate?: number | null;
 			stock: number;
 			min_stock: number;
 		}
@@ -702,6 +724,12 @@ const uncategorizedCount = productList.filter((p) => !p.category_id).length;
 				stockInput.disabled = true;
 				stockHint?.classList.remove('hidden');
 				minStockInput.value = String(data.min_stock ?? 0);
+				if (taxRateInput) {
+					taxRateInput.value =
+						data.tax_rate !== null && data.tax_rate !== undefined
+							? String(data.tax_rate)
+							: '';
+				}
 				descInput.value = data.description;
 			} else {
 				modalTitle.textContent = 'Nuevo producto';
@@ -717,6 +745,7 @@ const uncategorizedCount = productList.filter((p) => !p.category_id).length;
 				stockInput.disabled = false;
 				stockHint?.classList.add('hidden');
 				minStockInput.value = '0';
+				if (taxRateInput) taxRateInput.value = '';
 				descInput.value = '';
 			}
 
@@ -800,6 +829,14 @@ const uncategorizedCount = productList.filter((p) => !p.category_id).length;
 				return;
 			}
 
+			const rawTaxRate = taxRateInput?.value.trim() ?? '';
+			const taxRateVal = rawTaxRate === '' ? null : Number(rawTaxRate);
+			if (taxRateVal !== null && (!Number.isFinite(taxRateVal) || taxRateVal < 0 || taxRateVal > 100)) {
+				formError.textContent = 'La tasa de IVA debe estar entre 0 y 100 (o dejarse vacía).';
+				formError.classList.remove('hidden');
+				return;
+			}
+
 			const body = {
 				...(isEdit ? { id } : { stock: stockVal }),
 				name,
@@ -809,6 +846,7 @@ const uncategorizedCount = productList.filter((p) => !p.category_id).length;
 				barcode: barcodeInput.value.trim() || null,
 				cost_price: Number(costInput.value || 0),
 				sale_price: Number(saleInput.value || 0),
+				tax_rate: taxRateVal,
 				min_stock: minStockVal,
 				description: descInput.value.trim() || null,
 			};

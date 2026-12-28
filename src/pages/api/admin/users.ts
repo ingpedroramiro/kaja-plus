@@ -1,4 +1,5 @@
 import type { APIRoute } from 'astro';
+import { logAuditEvent } from '../../../lib/audit';
 import { USER_ROLES, USERNAME_REGEX } from '../../../lib/auth';
 import { createSupabaseAdminClient } from '../../../lib/supabase';
 import { json, mapPgErrorStatus, requireAdmin } from '../../../lib/http';
@@ -105,6 +106,18 @@ export const POST: APIRoute = async ({ request, locals }) => {
 			isDuplicate ? 409 : 500
 		);
 	}
+
+	await logAuditEvent(locals, {
+		action: 'user.create',
+		entityType: 'user',
+		entityId: profile.id,
+		details: {
+			email: profile.email,
+			username: profile.username,
+			full_name: profile.full_name,
+			role: profile.role,
+		},
+	});
 
 	return json({ ok: true, user: profile }, 201);
 };
@@ -265,6 +278,20 @@ export const PATCH: APIRoute = async ({ request, locals }) => {
 	}
 
 	invalidateProfileCache(userId);
+
+	const auditDetails: Record<string, unknown> = {};
+	if (updates.role !== undefined) auditDetails.role = updates.role;
+	if (updates.is_active !== undefined) auditDetails.is_active = updates.is_active;
+	if (updates.full_name !== undefined) auditDetails.full_name = updates.full_name;
+	if (updates.username !== undefined) auditDetails.username = updates.username;
+	if (newPassword !== undefined) auditDetails.password_reset = true;
+
+	await logAuditEvent(locals, {
+		action: 'user.update',
+		entityType: 'user',
+		entityId: userId,
+		details: auditDetails,
+	});
 
 	if (updatedProfile) {
 		return json({ ok: true, user: updatedProfile }, 200);
