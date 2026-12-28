@@ -41,6 +41,18 @@ export function isValidDateParam(value?: string | null): value is string {
 	return Boolean(value && DATE_ISO_REGEX.test(value));
 }
 
+export function getPageSize(raw?: string | number | null, fallback = 20): number {
+	const value =
+		raw !== undefined
+			? raw
+			: (typeof process !== 'undefined' ? process.env?.DEFAULT_PAGE_SIZE : undefined);
+	const parsed = Number(value);
+	if (!Number.isInteger(parsed) || parsed < 5 || parsed > 200) {
+		return fallback;
+	}
+	return parsed;
+}
+
 export function sanitizeFilenamePart(value?: string | null, fallback = 'todos'): string {
 	if (!value) return fallback;
 	const cleaned = value.trim().replace(/[^a-zA-Z0-9_-]/g, '');

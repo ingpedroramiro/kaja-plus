@@ -5,6 +5,7 @@ import { resolve } from 'node:path';
 
 import {
 	escapeHtml,
+	getPageSize,
 	isValidDateParam,
 	mapPgErrorStatus,
 	requireAdmin,
@@ -47,6 +48,15 @@ const ROOT = resolve(import.meta.dirname, '..');
 const readSrc = (rel) => readFileSync(resolve(ROOT, rel), 'utf8');
 
 describe('Seguridad XSS y sanitización (src/lib/http.ts)', () => {
+	test('getPageSize usa 20 por defecto y valida rango 5..200', () => {
+		assert.equal(getPageSize(undefined), 20);
+		assert.equal(getPageSize('25'), 25);
+		assert.equal(getPageSize('3'), 20);
+		assert.equal(getPageSize('500'), 20);
+		assert.equal(getPageSize('abc'), 20);
+		assert.equal(getPageSize('10.5'), 20);
+	});
+
 	test('safeJsonForScript escapa </script>, <, >, &, U+2028 y U+2029', () => {
 		const payload = {
 			name: '</script><script>alert("xss")</script>',
@@ -209,6 +219,15 @@ describe('Verificaciones estáticas de regresión de seguridad y SOLID', () => {
 		assert.match(code, /p_discount/);
 		assert.doesNotMatch(code, /rpc\('create_sale'/);
 		assert.doesNotMatch(code, /function\s+json\s*\(/);
+	});
+
+	test('customers-csv.ts y deliveries-csv.ts usan requireRole y buildCsvResponse', () => {
+		for (const file of ['src/pages/api/customers-csv.ts', 'src/pages/api/deliveries-csv.ts']) {
+			const code = readSrc(file);
+			assert.match(code, /requireRole\(/);
+			assert.match(code, /buildCsvResponse/);
+			assert.doesNotMatch(code, /function\s+json\s*\(/);
+		}
 	});
 
 	test('customers.ts valida roles, PHONE_REGEX, mapPgErrorStatus y baja lógica', () => {

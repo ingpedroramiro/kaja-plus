@@ -1,8 +1,9 @@
 ---
 import AppLayout from '../layouts/AppLayout.astro';
+import Pagination from '../components/Pagination.astro';
 import { canManageCustomers } from '../lib/auth';
 import { formatDateTime } from '../lib/format';
-import { sanitizePhoneHref } from '../lib/http';
+import { getPageSize, sanitizePhoneHref } from '../lib/http';
 
 const user = Astro.locals.user;
 const profile = Astro.locals.profile;
@@ -15,11 +16,17 @@ if (!canManageCustomers(profile?.role)) {
 	return Astro.redirect('/dashboard', 302);
 }
 
-const { data: customersData, error } = await Astro.locals.supabase
+const PAGE_SIZE = getPageSize(import.meta.env.DEFAULT_PAGE_SIZE);
+const pageParam = Number(Astro.url.searchParams.get('page') ?? '1');
+const currentPage = Number.isInteger(pageParam) && pageParam > 0 ? pageParam : 1;
+const rangeFrom = (currentPage - 1) * PAGE_SIZE;
+const rangeTo = rangeFrom + PAGE_SIZE - 1;
+
+const { data: customersData, count: totalCount, error } = await Astro.locals.supabase
 	.from('customers')
-	.select('id, full_name, phone, address, notes, is_active, created_at, updated_at')
+	.select('id, full_name, phone, address, notes, is_active, created_at, updated_at', { count: 'exact' })
 	.order('full_name', { ascending: true })
-	.limit(500);
+	.range(rangeFrom, rangeTo);
 
 interface CustomerRow {
 	id: string;
@@ -33,6 +40,7 @@ interface CustomerRow {
 }
 
 const customers = (customersData ?? []) as unknown as CustomerRow[];
+const totalCustomers = totalCount ?? customers.length;
 const activeCount = customers.filter((c) => c.is_active).length;
 const inactiveCount = customers.length - activeCount;
 ---
@@ -46,16 +54,24 @@ const inactiveCount = customers.length - activeCount;
 			</p>
 		</div>
 
-		<button
-			type="button"
-			id="open-create-btn"
-			class="inline-flex items-center gap-2 rounded-xl bg-kaja-primary px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-kaja-primary-light"
-		>
-			<svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
-				<path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
-			</svg>
-			Nuevo cliente
-		</button>
+		<div class="flex flex-wrap items-center gap-2">
+			<a
+				href="/api/customers-csv"
+				class="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:border-kaja-primary hover:text-kaja-primary"
+			>
+				Exportar CSV
+			</a>
+			<button
+				type="button"
+				id="open-create-btn"
+				class="inline-flex items-center gap-2 rounded-xl bg-kaja-primary px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-kaja-primary-light"
+			>
+				<svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
+					<path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
+				</svg>
+				Nuevo cliente
+			</button>
+		</div>
 	</div>
 
 	{error && (
@@ -197,6 +213,14 @@ const inactiveCount = customers.length - activeCount;
 			<p class="mt-1 text-xs text-slate-500">Registra tu primer cliente para reutilizar sus datos en entregas.</p>
 		</div>
 	</section>
+
+	<Pagination
+		page={currentPage}
+		pageSize={PAGE_SIZE}
+		totalItems={totalCustomers}
+		basePath="/clientes"
+		itemLabel="clientes"
+	/>
 
 	<!-- Modal: Crear / Editar cliente -->
 	<div id="customer-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[1px]">

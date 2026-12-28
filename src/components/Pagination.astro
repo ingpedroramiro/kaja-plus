@@ -1,0 +1,79 @@
+---
+interface Props {
+	page: number;
+	pageSize: number;
+	totalItems: number;
+	basePath: string;
+	itemLabel?: string;
+	extraParams?: Record<string, string | undefined>;
+}
+
+const {
+	page,
+	pageSize,
+	totalItems,
+	basePath,
+	itemLabel = 'registros',
+	extraParams = {},
+} = Astro.props;
+
+const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
+const safePage = Math.min(Math.max(1, page), totalPages);
+const startItem = totalItems === 0 ? 0 : (safePage - 1) * pageSize + 1;
+const endItem = Math.min(totalItems, safePage * pageSize);
+
+const buildHref = (targetPage: number) => {
+	const params = new URLSearchParams();
+	for (const [key, value] of Object.entries(extraParams)) {
+		if (value) params.set(key, value);
+	}
+	params.set('page', String(targetPage));
+	return `${basePath}?${params.toString()}`;
+};
+---
+
+{totalItems > 0 && (
+	<nav
+		aria-label="Paginación"
+		class="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-xs text-slate-600 shadow-xs"
+	>
+		<span>
+			Mostrando <strong class="font-semibold text-slate-900 tabular-nums">{startItem}–{endItem}</strong> de{' '}
+			<strong class="font-semibold text-slate-900 tabular-nums">{totalItems}</strong> {itemLabel}
+		</span>
+
+		{totalPages > 1 && (
+			<div class="flex items-center gap-2">
+				{safePage > 1 ? (
+					<a
+						href={buildHref(safePage - 1)}
+						class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-semibold text-slate-700 transition hover:border-kaja-primary hover:text-kaja-primary"
+					>
+						Anterior
+					</a>
+				) : (
+					<span class="cursor-not-allowed rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 font-semibold text-slate-400">
+						Anterior
+					</span>
+				)}
+
+				<span class="px-1 font-medium tabular-nums text-slate-500">
+					Página {safePage} de {totalPages}
+				</span>
+
+				{safePage < totalPages ? (
+					<a
+						href={buildHref(safePage + 1)}
+						class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-semibold text-slate-700 transition hover:border-kaja-primary hover:text-kaja-primary"
+					>
+						Siguiente
+					</a>
+				) : (
+					<span class="cursor-not-allowed rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 font-semibold text-slate-400">
+						Siguiente
+					</span>
+				)}
+			</div>
+		)}
+	</nav>
+)}
