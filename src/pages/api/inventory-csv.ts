@@ -1,6 +1,7 @@
 import type { APIRoute } from 'astro';
 import { isLowStock } from '../../lib/catalog';
 import { buildCsvResponse } from '../../lib/csv';
+import { getDateStringInTimeZone } from '../../lib/format';
 import { requireRole } from '../../lib/http';
 
 interface InventoryCsvRow {
@@ -50,7 +51,7 @@ export const GET: APIRoute = async ({ url, locals }) => {
 		isLowStock(p) ? 'Stock bajo' : 'Óptimo',
 	]);
 
-	const dateTag = new Date().toISOString().slice(0, 10);
+	const dateTag = getDateStringInTimeZone();
 	const filename = lowStockOnly
 		? `kaja-inventario-stock-bajo-${dateTag}.csv`
 		: `kaja-inventario-${dateTag}.csv`;

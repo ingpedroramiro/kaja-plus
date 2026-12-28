@@ -1,4 +1,5 @@
 import type { APIRoute } from 'astro';
+import { isValidQuantityForUnit } from '../../lib/catalog';
 import { json, mapPgErrorStatus, PHONE_REGEX, requireAuth, requireRole } from '../../lib/http';
 
 const ALLOWED_STATUSES = new Set(['pendiente', 'en_camino', 'entregado', 'cancelado']);
@@ -45,6 +46,12 @@ function parseDeliveryItems(raw: unknown): { items: DeliveryItemInput[]; error?:
 		}
 		if (!Number.isFinite(quantity) || quantity <= 0) {
 			return { items: [], error: `La cantidad de "${productName}" debe ser mayor a 0.` };
+		}
+		if (!isValidQuantityForUnit(quantity, unit)) {
+			return {
+				items: [],
+				error: `La unidad "${unit}" de "${productName}" solo admite cantidades enteras.`,
+			};
 		}
 
 		items.push({
@@ -195,17 +202,22 @@ export const POST: APIRoute = async ({ request, locals }) => {
 	if (itemsToInsert.length === 0 && saleId) {
 		const { data: saleItems } = await locals.supabase
 			.from('sale_items')
-			.select('product_id, product_name, quantity')
+			.select('product_id, product_name, quantity, products(unit)')
 			.eq('sale_id', saleId);
 
 		if (Array.isArray(saleItems) && saleItems.length > 0) {
-			itemsToInsert = saleItems.map((si) => ({
-				product_id: si.product_id ?? null,
-				product_name: String(si.product_name ?? 'Producto').slice(0, 160),
-				quantity: Number(si.quantity ?? 1),
-				unit: 'pza',
-				notes: null,
-			}));
+			itemsToInsert = saleItems.map((si) => {
+				const prodRel = (si as { products?: { unit?: string } | Array<{ unit?: string }> | null })
+					.products;
+				const resolvedUnit = Array.isArray(prodRel) ? prodRel[0]?.unit : prodRel?.unit;
+				return {
+					product_id: si.product_id ?? null,
+					product_name: String(si.product_name ?? 'Producto').slice(0, 160),
+					quantity: Number(si.quantity ?? 1),
+					unit: resolvedUnit ? String(resolvedUnit).trim().slice(0, 20) : 'pza',
+					notes: null,
+				};
+			});
 		}
 	}
 

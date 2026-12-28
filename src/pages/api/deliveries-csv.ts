@@ -1,6 +1,6 @@
 import type { APIRoute } from 'astro';
 import { buildCsvResponse } from '../../lib/csv';
-import { formatDateTime } from '../../lib/format';
+import { formatDateTime, getDateStringInTimeZone } from '../../lib/format';
 import { requireRole } from '../../lib/http';
 
 const STATUS_LABELS: Record<string, string> = {
@@ -92,6 +92,6 @@ export const GET: APIRoute = async ({ url, locals }) => {
 		];
 	});
 
-	const dateTag = new Date().toISOString().slice(0, 10);
+	const dateTag = getDateStringInTimeZone();
 	return buildCsvResponse(headers, rows, `kaja-entregas-${dateTag}.csv`);
 };

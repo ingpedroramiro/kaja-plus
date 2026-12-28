@@ -28,17 +28,77 @@ const currentPage = Number.isInteger(pageParam) && pageParam > 0 ? pageParam : 1
 const rangeFrom = (currentPage - 1) * PAGE_SIZE;
 const rangeTo = rangeFrom + PAGE_SIZE - 1;
 
-const [deliveriesRes, driversRes, salesRes, customersRes, productsRes, businessSettings] = await Promise.all([
-	Astro.locals.supabase
+const searchQuery = !isDriver ? (Astro.url.searchParams.get('q')?.trim() ?? '') : '';
+const rawStatusParam = !isDriver ? (Astro.url.searchParams.get('status')?.trim() ?? 'all') : 'all';
+const statusParam =
+	rawStatusParam === 'pendiente' ||
+	rawStatusParam === 'en_camino' ||
+	rawStatusParam === 'entregado' ||
+	rawStatusParam === 'cancelado'
+		? rawStatusParam
+		: 'all';
+const driverParam = canAssign ? (Astro.url.searchParams.get('driver')?.trim() ?? 'all') : 'all';
+const rawSaleParam = canConvertSale
+	? (Astro.url.searchParams.get('has_sale')?.trim() ?? 'all')
+	: 'all';
+const saleParam = rawSaleParam === 'yes' || rawSaleParam === 'no' ? rawSaleParam : 'all';
+const hasActiveFilters = Boolean(
+	searchQuery || statusParam !== 'all' || driverParam !== 'all' || saleParam !== 'all'
+);
+
+let deliveriesQuery = Astro.locals.supabase
+	.from('deliveries')
+	.select(
+		canConvertSale
+			? 'id, sale_id, customer_id, customer_name, customer_phone, address, notes, assigned_to, status, delivered_at, created_at, driver:assigned_to(id, full_name, username, email), sales(id, folio, total), delivery_items(id, product_id, product_name, quantity, unit, notes, products(sale_price, is_active))'
+			: 'id, sale_id, customer_id, customer_name, customer_phone, address, notes, assigned_to, status, delivered_at, created_at, driver:assigned_to(id, full_name, username, email), sales(id, folio, total), delivery_items(id, product_id, product_name, quantity, unit, notes)',
+		{ count: 'exact' }
+	)
+	.order('created_at', { ascending: false })
+	.range(rangeFrom, rangeTo);
+
+if (isDriver) {
+	deliveriesQuery = deliveriesQuery.eq('assigned_to', user.id);
+} else {
+	if (statusParam !== 'all') deliveriesQuery = deliveriesQuery.eq('status', statusParam);
+	if (driverParam === 'unassigned') deliveriesQuery = deliveriesQuery.is('assigned_to', null);
+	else if (driverParam !== 'all') deliveriesQuery = deliveriesQuery.eq('assigned_to', driverParam);
+	if (saleParam === 'yes') deliveriesQuery = deliveriesQuery.not('sale_id', 'is', null);
+	else if (saleParam === 'no') deliveriesQuery = deliveriesQuery.is('sale_id', null);
+	if (searchQuery) {
+		const safeQ = searchQuery.replace(/[%_(),]/g, '').trim();
+		if (safeQ) {
+			deliveriesQuery = deliveriesQuery.or(
+				`customer_name.ilike.%${safeQ}%,customer_phone.ilike.%${safeQ}%,address.ilike.%${safeQ}%,notes.ilike.%${safeQ}%`
+			);
+		}
+	}
+}
+
+const buildKpiQuery = (st: string) => {
+	let q = Astro.locals.supabase
 		.from('deliveries')
-		.select(
-			canConvertSale
-				? 'id, sale_id, customer_id, customer_name, customer_phone, address, notes, assigned_to, status, delivered_at, created_at, driver:assigned_to(id, full_name, username, email), sales(id, folio, total), delivery_items(id, product_id, product_name, quantity, unit, notes, products(sale_price, is_active))'
-				: 'id, sale_id, customer_id, customer_name, customer_phone, address, notes, assigned_to, status, delivered_at, created_at, driver:assigned_to(id, full_name, username, email), sales(id, folio, total), delivery_items(id, product_id, product_name, quantity, unit, notes)',
-			{ count: 'exact' }
-		)
-		.order('created_at', { ascending: false })
-		.range(rangeFrom, rangeTo),
+		.select('id', { count: 'exact', head: true })
+		.eq('status', st);
+	if (isDriver) q = q.eq('assigned_to', user.id);
+	return q;
+};
+
+const [
+	deliveriesRes,
+	pendingKpiRes,
+	inRouteKpiRes,
+	deliveredKpiRes,
+	driversRes,
+	salesRes,
+	customersRes,
+	productsRes,
+	businessSettings,
+] = await Promise.all([
+	deliveriesQuery,
+	buildKpiQuery('pendiente'),
+	buildKpiQuery('en_camino'),
+	buildKpiQuery('entregado'),
 	canAssign
 		? Astro.locals.supabase.rpc('list_active_drivers')
 		: Promise.resolve({ data: [] }),
@@ -113,9 +173,9 @@ const activeProducts = (productsRes.data ?? []) as unknown as Array<{
 	unit: string;
 }>;
 
-const pendingCount = deliveries.filter((d) => d.status === 'pendiente').length;
-const inRouteCount = deliveries.filter((d) => d.status === 'en_camino').length;
-const deliveredCount = deliveries.filter((d) => d.status === 'entregado').length;
+const pendingCount = pendingKpiRes.count ?? 0;
+const inRouteCount = inRouteKpiRes.count ?? 0;
+const deliveredCount = deliveredKpiRes.count ?? 0;
 
 const statusLabel: Record<DeliveryRow['status'], string> = {
 	pendiente: 'Pendiente',
@@ -315,43 +375,53 @@ const getDriverName = (d: DeliveryRow) =>
 		</div>
 	) : (
 		<>
-			<!-- Filtros -->
-			<section class="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+			<!-- Filtros en servidor -->
+			<form method="GET" action="/entregas" class="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
 				<div class="flex flex-wrap items-center gap-2">
 					<input
 						type="search"
 						id="f-search"
-						placeholder="Buscar por cliente, dirección o folio..."
+						name="q"
+						value={searchQuery}
+						placeholder="Buscar por cliente, teléfono o dirección..."
 						class="w-64 max-w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm focus:border-kaja-primary focus:outline-none focus:ring-2 focus:ring-kaja-primary/20"
 					/>
-					<select id="f-status" aria-label="Filtrar por estado" class="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm">
-						<option value="all">Todos los estados</option>
-						<option value="pendiente">Pendiente</option>
-						<option value="en_camino">En camino</option>
-						<option value="entregado">Entregado</option>
-						<option value="cancelado">Cancelado</option>
+					<select id="f-status" name="status" aria-label="Filtrar por estado" class="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm">
+						<option value="all" selected={statusParam === 'all'}>Todos los estados</option>
+						<option value="pendiente" selected={statusParam === 'pendiente'}>Pendiente</option>
+						<option value="en_camino" selected={statusParam === 'en_camino'}>En camino</option>
+						<option value="entregado" selected={statusParam === 'entregado'}>Entregado</option>
+						<option value="cancelado" selected={statusParam === 'cancelado'}>Cancelado</option>
 					</select>
 					{canAssign && (
-						<select id="f-driver" aria-label="Filtrar por repartidor" class="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm">
-							<option value="all">Todos los repartidores</option>
-							<option value="unassigned">Sin asignar</option>
+						<select id="f-driver" name="driver" aria-label="Filtrar por repartidor" class="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm">
+							<option value="all" selected={driverParam === 'all'}>Todos los repartidores</option>
+							<option value="unassigned" selected={driverParam === 'unassigned'}>Sin asignar</option>
 							{drivers.map((dr) => (
-								<option value={dr.id}>{dr.full_name || dr.username || dr.email}</option>
+								<option value={dr.id} selected={driverParam === dr.id}>{dr.full_name || dr.username || dr.email}</option>
 							))}
 						</select>
 					)}
 					{canConvertSale && (
-						<select id="f-sale" aria-label="Filtrar por venta" class="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm">
-							<option value="all">Todas (con y sin venta)</option>
-							<option value="yes">Con venta</option>
-							<option value="no">Sin venta</option>
+						<select id="f-sale" name="has_sale" aria-label="Filtrar por venta" class="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm">
+							<option value="all" selected={saleParam === 'all'}>Todas (con y sin venta)</option>
+							<option value="yes" selected={saleParam === 'yes'}>Con venta</option>
+							<option value="no" selected={saleParam === 'no'}>Sin venta</option>
 						</select>
+					)}
+					<button type="submit" class="rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800">
+						Filtrar
+					</button>
+					{hasActiveFilters && (
+						<a href="/entregas" class="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">
+							Limpiar
+						</a>
 					)}
 				</div>
 				<span id="deliveries-count" class="text-xs font-medium text-slate-500">
-					{deliveries.length} {deliveries.length === 1 ? 'entrega' : 'entregas'}
+					{totalDeliveries} {totalDeliveries === 1 ? 'entrega' : 'entregas'}
 				</span>
-			</section>
+			</form>
 
 			<section class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
 				<div class="overflow-x-auto">
@@ -512,6 +582,12 @@ const getDriverName = (d: DeliveryRow) =>
 		totalItems={totalDeliveries}
 		basePath="/entregas"
 		itemLabel="entregas"
+		extraParams={{
+			q: searchQuery || undefined,
+			status: statusParam !== 'all' ? statusParam : undefined,
+			driver: driverParam !== 'all' ? driverParam : undefined,
+			has_sale: saleParam !== 'all' ? saleParam : undefined,
+		}}
 	/>
 	</div>
 
@@ -848,40 +924,6 @@ const getDriverName = (d: DeliveryRow) =>
 				if (e.target === el) close(id);
 			});
 		});
-
-		// Filtros tabla
-		const fSearch = document.getElementById('f-search') as HTMLInputElement | null;
-		const fStatus = document.getElementById('f-status') as HTMLSelectElement | null;
-		const fDriver = document.getElementById('f-driver') as HTMLSelectElement | null;
-		const fSale = document.getElementById('f-sale') as HTMLSelectElement | null;
-		const rows = Array.from(document.querySelectorAll<HTMLTableRowElement>('[data-delivery-row]'));
-		const countEl = document.getElementById('deliveries-count');
-		const emptyEl = document.getElementById('deliveries-empty');
-
-		function applyFilters() {
-			const q = (fSearch?.value ?? '').trim().toLowerCase();
-			const st = fStatus?.value ?? 'all';
-			const dr = fDriver?.value ?? 'all';
-			const hs = fSale?.value ?? 'all';
-			let visible = 0;
-
-			for (const row of rows) {
-				const ok =
-					(!q || (row.dataset.search ?? '').includes(q)) &&
-					(st === 'all' || row.dataset.status === st) &&
-					(dr === 'all' || row.dataset.driver === dr) &&
-					(hs === 'all' || row.dataset.hasSale === hs);
-				row.classList.toggle('hidden', !ok);
-				if (ok) visible++;
-			}
-			if (countEl) countEl.textContent = `${visible} ${visible === 1 ? 'entrega' : 'entregas'}`;
-			emptyEl?.classList.toggle('hidden', visible > 0);
-		}
-
-		fSearch?.addEventListener('input', applyFilters);
-		fStatus?.addEventListener('change', applyFilters);
-		fDriver?.addEventListener('change', applyFilters);
-		fSale?.addEventListener('change', applyFilters);
 
 		// Modal Ver detalle
 		const dTitle = document.getElementById('d-title');

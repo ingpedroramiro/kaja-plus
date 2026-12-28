@@ -1,6 +1,6 @@
 import type { APIRoute } from 'astro';
 import { buildCsvResponse } from '../../lib/csv';
-import { formatDateTime } from '../../lib/format';
+import { formatDateTime, getDateStringInTimeZone } from '../../lib/format';
 import { requireRole } from '../../lib/http';
 
 interface CustomerCsvRow {
@@ -50,6 +50,6 @@ export const GET: APIRoute = async ({ url, locals }) => {
 		formatDateTime(c.created_at),
 	]);
 
-	const dateTag = new Date().toISOString().slice(0, 10);
+	const dateTag = getDateStringInTimeZone();
 	return buildCsvResponse(headers, rows, `kaja-clientes-${dateTag}.csv`);
 };

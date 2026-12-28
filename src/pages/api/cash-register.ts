@@ -11,7 +11,7 @@ export const GET: APIRoute = async ({ locals }) => {
 
 	const isAdmin = canManageAllCashRegisters(locals.profile?.role);
 	const selectCols = isAdmin
-		? 'id, opened_by, opened_at, opening_amount, closed_by, closed_at, expected_amount, counted_amount, difference, status, profiles:opened_by(full_name, username, email), closed_by_profile:profiles!cash_registers_closed_by_fkey(full_name, username, email)'
+		? 'id, opened_by, opened_at, opening_amount, closed_by, closed_at, expected_amount, counted_amount, difference, status, opened_by_profile:profiles!cash_registers_opened_by_fkey(full_name, username, email), closed_by_profile:profiles!cash_registers_closed_by_fkey(full_name, username, email)'
 		: 'id, opened_by, opened_at, opening_amount, closed_by, closed_at, expected_amount, counted_amount, difference, status';
 
 	let query = locals.supabase

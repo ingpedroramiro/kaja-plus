@@ -1,6 +1,7 @@
 import type { APIRoute } from 'astro';
 import { createClient } from '@supabase/supabase-js';
 import { json, requireAuth } from '../../../lib/http';
+import { checkRateLimit, resetRateLimit } from '../../../lib/rate-limit';
 
 function createEphemeralAuthClient() {
 	const supabaseUrl =
@@ -41,6 +42,21 @@ function mapPasswordError(message?: string): string {
 export const POST: APIRoute = async ({ request, locals }) => {
 	const authError = requireAuth(locals);
 	if (authError) return authError;
+
+	const rateKey = `password:${locals.user!.id}`;
+	const rate = checkRateLimit(rateKey, 5, 15 * 60 * 1000);
+	if (!rate.allowed) {
+		return new Response(
+			JSON.stringify({ error: 'Demasiados intentos. Espera un momento e intenta de nuevo.' }),
+			{
+				status: 429,
+				headers: {
+					'Content-Type': 'application/json',
+					'Retry-After': String(rate.retryAfterSeconds),
+				},
+			}
+		);
+	}
 
 	const body = await request.json().catch(() => null);
 	if (!body || typeof body !== 'object') {
@@ -97,6 +113,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
 		return json({ error: mapPasswordError(error.message) }, 400);
 	}
 
+	resetRateLimit(rateKey);
 	await locals.supabase.auth.signOut({ scope: 'others' });
 
 	return json({ ok: true });

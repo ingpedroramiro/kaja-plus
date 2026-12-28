@@ -1,6 +1,6 @@
 import type { APIRoute } from 'astro';
 import { buildCsvResponse } from '../../lib/csv';
-import { getDateRangeBoundsIso } from '../../lib/format';
+import { formatDateTime, getDateRangeBoundsIso } from '../../lib/format';
 import { isValidDateParam, json, requireAdmin, sanitizeFilenamePart } from '../../lib/http';
 
 export const GET: APIRoute = async ({ url, locals }) => {
@@ -61,7 +61,7 @@ export const GET: APIRoute = async ({ url, locals }) => {
 		const cashier = prof?.full_name || prof?.username || prof?.email || 'Cajero';
 		rows.push([
 			row.folio,
-			new Date(row.created_at).toLocaleString('es-MX'),
+			formatDateTime(row.created_at),
 			cashier,
 			row.payment_method,
 			Number(row.subtotal ?? 0).toFixed(2),

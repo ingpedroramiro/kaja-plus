@@ -9,7 +9,7 @@ import {
 	isLowStock,
 	type MovementType,
 } from '../lib/catalog';
-import { formatDateTime } from '../lib/format';
+import { formatDateTime, getDateStringInTimeZone } from '../lib/format';
 
 const user = Astro.locals.user;
 const profile = Astro.locals.profile;
@@ -80,6 +80,7 @@ const getMovementBadgeClass = (type: MovementType) => {
 	switch (type) {
 		case 'entrada':
 		case 'cancelacion':
+		case 'devolucion':
 			return 'border-emerald-200 bg-emerald-50 text-emerald-700';
 		case 'salida':
 		case 'venta':
@@ -95,7 +96,7 @@ const getMovementBadgeClass = (type: MovementType) => {
 
 const formatMovementDelta = (m: MovementRow) => {
 	const qty = Number(m.quantity ?? 0);
-	if (m.type === 'entrada' || m.type === 'cancelacion') return `+${formatQuantity(qty)}`;
+	if (m.type === 'entrada' || m.type === 'cancelacion' || m.type === 'devolucion') return `+${formatQuantity(qty)}`;
 	if (m.type === 'salida' || m.type === 'merma' || m.type === 'venta') return `-${formatQuantity(qty)}`;
 	return `${qty > 0 ? '+' : ''}${formatQuantity(qty)}`;
 };
@@ -397,7 +398,7 @@ const hasError = Boolean(productsRes.error || movementsRes.error);
 					</thead>
 					<tbody class="divide-y divide-slate-100 bg-white">
 						{movements.map((m) => {
-							const dateKey = m.created_at.slice(0, 10);
+							const dateKey = getDateStringInTimeZone(new Date(m.created_at));
 							const actor =
 								m.profiles?.full_name?.trim() ||
 								(m.profiles?.username ? `@${m.profiles.username}` : m.profiles?.email) ||

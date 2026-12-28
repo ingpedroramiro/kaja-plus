@@ -2,6 +2,7 @@ import type { APIRoute } from 'astro';
 import { canManageCatalog } from '../../lib/auth';
 import { isLowStock } from '../../lib/catalog';
 import { buildCsvResponse } from '../../lib/csv';
+import { getDateStringInTimeZone } from '../../lib/format';
 import { requireRole } from '../../lib/http';
 
 interface ProductCsvRow {
@@ -66,6 +67,6 @@ export const GET: APIRoute = async ({ locals }) => {
 		return base;
 	});
 
-	const dateTag = new Date().toISOString().slice(0, 10);
+	const dateTag = getDateStringInTimeZone();
 	return buildCsvResponse(headers, rows, `kaja-productos-${dateTag}.csv`);
 };

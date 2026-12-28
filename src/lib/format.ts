@@ -49,20 +49,21 @@ export function getTodayStartIso(timeZone = getAppTimeZone()): string {
 	return getDateRangeBoundsIso(today, timeZone).startIso;
 }
 
-export function formatDate(iso?: string | null): string {
+export function formatDate(iso?: string | null, timeZone = getAppTimeZone()): string {
 	if (!iso) return 'N/D';
 	const date = new Date(iso);
 	if (Number.isNaN(date.getTime())) return 'N/D';
-	return new Intl.DateTimeFormat('es-MX', { dateStyle: 'medium' }).format(date);
+	return new Intl.DateTimeFormat('es-MX', { dateStyle: 'medium', timeZone }).format(date);
 }
 
-export function formatDateTime(iso?: string | null): string {
+export function formatDateTime(iso?: string | null, timeZone = getAppTimeZone()): string {
 	if (!iso) return 'N/D';
 	const date = new Date(iso);
 	if (Number.isNaN(date.getTime())) return 'N/D';
 	return new Intl.DateTimeFormat('es-MX', {
 		dateStyle: 'short',
 		timeStyle: 'short',
+		timeZone,
 	}).format(date);
 }
 
