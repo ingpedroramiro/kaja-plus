@@ -12,7 +12,7 @@ export const GET: APIRoute = async ({ locals }) => {
 	const { data, error } = await locals.supabase
 		.from('sales')
 		.select(
-			'id, folio, cashier_id, subtotal, discount, total, payment_method, amount_received, change_amount, status, notes, created_at, sale_items(id, product_id, product_name, unit_price, quantity, line_total), sale_payments(id, method, amount)'
+			'id, folio, cashier_id, subtotal, discount, total, payment_method, amount_received, change_amount, status, notes, created_at, sale_items(id, product_id, product_name, unit_price, quantity, line_total), sale_payments(id, method, amount, reference)'
 		)
 		.order('created_at', { ascending: false })
 		.limit(50);
@@ -41,6 +41,10 @@ export const POST: APIRoute = async ({ request, locals }) => {
 			: Number(rawAmountReceived);
 	const notes =
 		body?.notes !== undefined && body?.notes !== null ? String(body.notes).trim().slice(0, 300) : null;
+	const paymentReference =
+		body?.payment_reference !== undefined && body?.payment_reference !== null
+			? String(body.payment_reference).trim().slice(0, 80) || null
+			: null;
 
 	if (rawItems.length === 0) {
 		return json({ error: 'El carrito está vacío.' }, 400);
@@ -54,22 +58,38 @@ export const POST: APIRoute = async ({ request, locals }) => {
 	if (paymentMethod === 'efectivo' && (amountReceived === null || !Number.isFinite(amountReceived))) {
 		return json({ error: 'Ingresa el monto recibido en efectivo.' }, 400);
 	}
+	if ((paymentMethod === 'tarjeta' || paymentMethod === 'transferencia') && !paymentReference) {
+		return json(
+			{ error: 'Ingresa la referencia o código de autorización del pago.' },
+			400
+		);
+	}
 
 	const VALID_SPLIT_METHODS = new Set(['efectivo', 'tarjeta', 'transferencia']);
-	let payments: Array<{ method: string; amount: number }> | null = null;
+	let payments: Array<{ method: string; amount: number; reference: string | null }> | null = null;
 	if (paymentMethod === 'mixto') {
 		const rawPayments = Array.isArray(body?.payments) ? body.payments : [];
-		const parsed: Array<{ method: string; amount: number }> = [];
+		const parsed: Array<{ method: string; amount: number; reference: string | null }> = [];
 		for (const p of rawPayments) {
 			const method = String(p?.method ?? '').trim();
 			const amount = Number(p?.amount ?? 0);
+			const ref =
+				p?.reference !== undefined && p?.reference !== null
+					? String(p.reference).trim().slice(0, 80) || null
+					: null;
 			if (!VALID_SPLIT_METHODS.has(method) || !Number.isFinite(amount) || amount <= 0) {
 				return json(
 					{ error: 'Cada pago mixto debe tener un método válido (efectivo, tarjeta o transferencia) y un monto mayor a 0.' },
 					400
 				);
 			}
-			parsed.push({ method, amount: Math.round(amount * 100) / 100 });
+			if ((method === 'tarjeta' || method === 'transferencia') && !ref) {
+				return json(
+					{ error: `Ingresa la referencia o código de autorización para el pago con ${method}.` },
+					400
+				);
+			}
+			parsed.push({ method, amount: Math.round(amount * 100) / 100, reference: ref });
 		}
 		if (parsed.length < 2) {
 			return json({ error: 'El pago mixto requiere al menos 2 métodos de pago con monto mayor a 0.' }, 400);
@@ -94,6 +114,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
 		p_amount_received: amountReceived,
 		p_notes: notes,
 		p_payments: payments,
+		p_payment_reference: paymentReference,
 	});
 
 	if (error) {

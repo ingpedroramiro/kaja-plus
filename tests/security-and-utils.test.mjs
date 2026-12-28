@@ -235,14 +235,18 @@ describe('Verificaciones estáticas de regresión de seguridad y SOLID', () => {
 		assert.match(code, /entregado.*cancelado/);
 	});
 
-	test('deliveries/convert-sale.ts valida roles, descuento y usa RPC atómica convert_delivery_to_sale', () => {
+	test('deliveries/convert-sale.ts valida roles, descuento, referencia y usa RPC atómica convert_delivery_to_sale', () => {
 		const code = readSrc('src/pages/api/deliveries/convert-sale.ts');
 		assert.match(code, /requireRole\(/);
 		assert.match(code, /'admin',\s*'cajero'/);
 		assert.match(code, /rpc\('convert_delivery_to_sale'/);
 		assert.match(code, /p_discount/);
+		assert.match(code, /p_payment_reference/);
 		assert.doesNotMatch(code, /rpc\('create_sale'/);
 		assert.doesNotMatch(code, /function\s+json\s*\(/);
+
+		const salesCode = readSrc('src/pages/api/sales.ts');
+		assert.match(salesCode, /p_payment_reference/);
 	});
 
 	test('customers-csv.ts y deliveries-csv.ts usan requireRole y buildCsvResponse', () => {

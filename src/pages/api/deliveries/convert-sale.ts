@@ -15,6 +15,10 @@ export const POST: APIRoute = async ({ request, locals }) => {
 	const deliveryId = String(body?.delivery_id ?? '').trim();
 	const paymentMethod = String(body?.payment_method ?? 'efectivo').trim();
 	const discount = Number(body?.discount ?? 0);
+	const paymentReference =
+		body?.payment_reference !== undefined && body?.payment_reference !== null
+			? String(body.payment_reference).trim().slice(0, 80) || null
+			: null;
 	const rawAmountReceived = body?.amount_received;
 	const amountReceived =
 		rawAmountReceived === undefined ||
@@ -38,12 +42,19 @@ export const POST: APIRoute = async ({ request, locals }) => {
 	) {
 		return json({ error: 'Ingresa el monto recibido en efectivo.' }, 400);
 	}
+	if ((paymentMethod === 'tarjeta' || paymentMethod === 'transferencia') && !paymentReference) {
+		return json(
+			{ error: 'Ingresa la referencia o código de autorización del pago.' },
+			400
+		);
+	}
 
 	const { data, error } = await locals.supabase.rpc('convert_delivery_to_sale', {
 		p_delivery_id: deliveryId,
 		p_payment_method: paymentMethod,
 		p_discount: Math.round(discount * 100) / 100,
 		p_amount_received: paymentMethod === 'efectivo' ? amountReceived : null,
+		p_payment_reference: paymentReference,
 	});
 
 	if (error) {

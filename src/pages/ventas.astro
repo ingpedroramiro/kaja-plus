@@ -28,7 +28,7 @@ const folioParam = Astro.url.searchParams.get('folio')?.trim() ?? '';
 const parsedFolio = /^\d+$/.test(folioParam) ? Number(folioParam) : null;
 
 const SELECT_SALES =
-	'id, folio, cashier_id, subtotal, discount, total, payment_method, amount_received, change_amount, status, notes, cancel_reason, cancelled_at, created_at, profiles:cashier_id(full_name, username, email), sale_items(id, product_name, unit_price, quantity, line_total), sale_payments(id, method, amount)';
+	'id, folio, cashier_id, subtotal, discount, total, payment_method, amount_received, change_amount, status, notes, cancel_reason, cancelled_at, created_at, profiles:cashier_id(full_name, username, email), sale_items(id, product_name, unit_price, quantity, line_total), sale_payments(id, method, amount, reference)';
 
 const [salesRes, businessSettings] = await Promise.all([
 	Astro.locals.supabase
@@ -67,6 +67,7 @@ interface SaleRow {
 		id: string;
 		method: string;
 		amount: number;
+		reference?: string | null;
 	}>;
 }
 
@@ -383,6 +384,7 @@ for (const s of sales) {
 			id?: string;
 			method?: string;
 			amount?: number;
+			reference?: string | null;
 		}
 		interface SalePayload {
 			id?: string;
@@ -470,7 +472,7 @@ for (const s of sales) {
 					? payments
 							.map(
 								(p) =>
-									`<div style="display:flex;justify-content:space-between;font-size:11px;color:#334155;"><span>· ${esc(getMethodLabel(p.method))}:</span><span>${fmtMoney(Number(p.amount ?? 0))}</span></div>`
+									`<div style="display:flex;justify-content:space-between;font-size:11px;color:#334155;"><span>· ${esc(getMethodLabel(p.method))}${p.reference ? ` (${esc(p.reference)})` : ''}:</span><span>${fmtMoney(Number(p.amount ?? 0))}</span></div>`
 							)
 							.join('')
 					: '';
@@ -570,9 +572,9 @@ for (const s of sales) {
 							? `<div class="mt-2 space-y-1 border-t border-slate-200 pt-2">
 									${payments
 										.map(
-											(p) => `<div class="flex items-center justify-between text-xs text-slate-600">
-												<span>${esc(getMethodLabel(p.method))}</span>
-												<span class="font-mono font-semibold tabular-nums text-slate-800">${fmtMoney(Number(p.amount ?? 0))}</span>
+											(p) => `<div class="flex items-center justify-between gap-2 text-xs text-slate-600">
+												<span class="truncate">${esc(getMethodLabel(p.method))}${p.reference ? ` · <span class="font-mono text-[11px] text-slate-500">Ref: ${esc(p.reference)}</span>` : ''}</span>
+												<span class="shrink-0 font-mono font-semibold tabular-nums text-slate-800">${fmtMoney(Number(p.amount ?? 0))}</span>
 											</div>`
 										)
 										.join('')}

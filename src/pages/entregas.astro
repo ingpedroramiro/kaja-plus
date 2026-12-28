@@ -1362,6 +1362,8 @@ const getDriverName = (d: DeliveryRow) =>
 		const csMethod = document.getElementById('cs-method') as HTMLSelectElement | null;
 		const csDiscount = document.getElementById('cs-discount') as HTMLInputElement | null;
 		const csCashWrap = document.getElementById('cs-cash-wrap');
+		const csRefWrap = document.getElementById('cs-ref-wrap');
+		const csReference = document.getElementById('cs-reference') as HTMLInputElement | null;
 		const csReceived = document.getElementById('cs-received') as HTMLInputElement | null;
 		const csChange = document.getElementById('cs-change');
 		const csTotalEl = document.getElementById('cs-total');
@@ -1397,6 +1399,7 @@ const getDriverName = (d: DeliveryRow) =>
 		csMethod?.addEventListener('change', () => {
 			const isCash = csMethod.value === 'efectivo';
 			csCashWrap?.classList.toggle('hidden', !isCash);
+			csRefWrap?.classList.toggle('hidden', isCash);
 			if (isCash) updateCsChange();
 		});
 		csDiscount?.addEventListener('input', recalcCsTotal);
@@ -1484,7 +1487,9 @@ const getDriverName = (d: DeliveryRow) =>
 			}
 			if (csDiscount) csDiscount.value = '0';
 			if (csMethod) csMethod.value = 'efectivo';
+			if (csReference) csReference.value = '';
 			csCashWrap?.classList.remove('hidden');
+			csRefWrap?.classList.add('hidden');
 			recalcCsTotal();
 			csError?.classList.add('hidden');
 			csFormView?.classList.remove('hidden');
@@ -1502,6 +1507,12 @@ const getDriverName = (d: DeliveryRow) =>
 
 			try {
 				const isCash = csMethod.value === 'efectivo';
+				const paymentReference = !isCash ? csReference?.value.trim() || null : null;
+				if (!isCash && !paymentReference) {
+					csError.textContent = 'Ingresa la referencia o código de autorización del pago.';
+					csError.classList.remove('hidden');
+					return;
+				}
 				const discount = Math.max(0, Number(csDiscount?.value ?? 0));
 				const res = await fetch('/api/deliveries/convert-sale', {
 					method: 'POST',
@@ -1511,6 +1522,7 @@ const getDriverName = (d: DeliveryRow) =>
 						payment_method: csMethod.value,
 						discount,
 						amount_received: isCash ? Number(csReceived?.value ?? 0) : null,
+						payment_reference: paymentReference,
 					}),
 				});
 				const payload = await res.json().catch(() => ({}));

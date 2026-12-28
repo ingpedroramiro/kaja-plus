@@ -36,6 +36,10 @@
 					<input id="cs-received" type="number" min="0" step="0.01" class="w-full rounded-xl border border-slate-300 px-3.5 py-2 font-mono text-sm" />
 					<p id="cs-change" class="mt-1 text-xs text-slate-500"></p>
 				</div>
+				<div id="cs-ref-wrap" class="hidden">
+					<label for="cs-reference" class="mb-1 block text-xs font-semibold text-slate-700">Referencia / Código de autorización *</label>
+					<input id="cs-reference" type="text" maxlength="80" placeholder="Ej. Autorización 482910 / clave SPEI" class="w-full rounded-xl border border-slate-300 px-3.5 py-2 font-mono text-sm" />
+				</div>
 				<p id="cs-error" class="hidden rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700"></p>
 				<div class="flex justify-end gap-2 pt-1">
 					<button type="button" data-close="convert-sale-modal" class="rounded-xl border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700">Cancelar</button>

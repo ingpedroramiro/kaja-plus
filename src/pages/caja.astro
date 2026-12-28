@@ -75,8 +75,17 @@ const getProfileLabel = (ref?: ProfileRef | ProfileRef[] | null, fallback = 'Usu
 };
 
 let cashSalesTotal = 0;
+let cardSalesTotal = 0;
+let transferSalesTotal = 0;
 let otherSalesTotal = 0;
 let cashSalesCount = 0;
+let nonCashPayments: Array<{
+	folio: number;
+	created_at: string;
+	method: string;
+	amount: number;
+	reference: string | null;
+}> = [];
 let movements: Array<{
 	id: string;
 	type: string;
@@ -89,9 +98,10 @@ if (activeRegister) {
 	const [salesRes, movsRes] = await Promise.all([
 		Astro.locals.supabase
 			.from('sales')
-			.select('id, total, payment_method, status, sale_payments(method, amount)')
+			.select('id, folio, created_at, total, payment_method, status, sale_payments(method, amount, reference)')
 			.eq('cash_register_id', activeRegister.id)
-			.eq('status', 'completada'),
+			.eq('status', 'completada')
+			.order('created_at', { ascending: false }),
 		Astro.locals.supabase
 			.from('cash_movements')
 			.select('id, type, amount, reason, created_at')
@@ -110,6 +120,15 @@ if (activeRegister) {
 					if (amount > 0) hasCash = true;
 				} else {
 					otherSalesTotal += amount;
+					if (p.method === 'tarjeta') cardSalesTotal += amount;
+					if (p.method === 'transferencia') transferSalesTotal += amount;
+					nonCashPayments.push({
+						folio: Number(s.folio ?? 0),
+						created_at: String(s.created_at ?? ''),
+						method: String(p.method ?? ''),
+						amount,
+						reference: p.reference ? String(p.reference) : null,
+					});
 				}
 			}
 			if (hasCash) cashSalesCount++;
@@ -117,7 +136,17 @@ if (activeRegister) {
 			cashSalesTotal += Number(s.total ?? 0);
 			cashSalesCount++;
 		} else {
-			otherSalesTotal += Number(s.total ?? 0);
+			const total = Number(s.total ?? 0);
+			otherSalesTotal += total;
+			if (s.payment_method === 'tarjeta') cardSalesTotal += total;
+			if (s.payment_method === 'transferencia') transferSalesTotal += total;
+			nonCashPayments.push({
+				folio: Number(s.folio ?? 0),
+				created_at: String(s.created_at ?? ''),
+				method: String(s.payment_method ?? ''),
+				amount: total,
+				reference: null,
+			});
 		}
 	}
 	movements = movsRes.data ?? [];
@@ -210,6 +239,8 @@ const closedRegisters = registers.filter(
 						closed_at: null,
 						opening_amount: Number(activeRegister.opening_amount ?? 0),
 						cash_sales: cashSalesTotal,
+						card_sales: cardSalesTotal,
+						transfer_sales: transferSalesTotal,
 						other_sales: otherSalesTotal,
 						ingresos: ingresosTotal,
 						retiros: retirosTotal,
@@ -282,7 +313,7 @@ const closedRegisters = registers.filter(
 						{formatCurrency(cashSalesTotal)}
 					</p>
 					<p class="mt-0.5 text-xs text-slate-400">
-						{cashSalesCount} {cashSalesCount === 1 ? 'venta' : 'ventas'} · Otros medios: {formatCurrency(otherSalesTotal)}
+						{cashSalesCount} {cashSalesCount === 1 ? 'venta' : 'ventas'} · Tarjeta: {formatCurrency(cardSalesTotal)} · Transf.: {formatCurrency(transferSalesTotal)}
 					</p>
 				</div>
 				<div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
@@ -300,6 +331,61 @@ const closedRegisters = registers.filter(
 					</p>
 				</div>
 			</section>
+
+			<!-- Pagos con tarjeta y transferencia del turno (cuadre de terminal) -->
+			{nonCashPayments.length > 0 && (
+				<section class="mb-6 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
+					<div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-5 py-4">
+						<div>
+							<h2 class="text-base font-semibold text-slate-900">Pagos con tarjeta y transferencia</h2>
+							<p class="text-xs text-slate-500">
+								Usa estas referencias para cuadrar el cierre de lote de tu terminal y movimientos bancarios.
+							</p>
+						</div>
+						<div class="flex items-center gap-3 font-mono text-xs font-semibold tabular-nums">
+							<span class="text-slate-700">Tarjeta: {formatCurrency(cardSalesTotal)}</span>
+							<span class="text-slate-300">|</span>
+							<span class="text-slate-700">Transf.: {formatCurrency(transferSalesTotal)}</span>
+						</div>
+					</div>
+					<div class="overflow-x-auto">
+						<table class="min-w-full divide-y divide-slate-200 text-sm">
+							<thead class="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
+								<tr>
+									<th class="px-5 py-3">Folio</th>
+									<th class="px-5 py-3">Fecha</th>
+									<th class="px-5 py-3">Método</th>
+									<th class="px-5 py-3">Referencia / Autorización</th>
+									<th class="px-5 py-3 text-right">Monto</th>
+								</tr>
+							</thead>
+							<tbody class="divide-y divide-slate-100">
+								{nonCashPayments.map((p) => (
+									<tr>
+										<td class="whitespace-nowrap px-5 py-2.5 font-mono text-xs font-bold text-kaja-primary">
+											<a href={`/ventas?folio=${encodeURIComponent(String(p.folio))}`} class="hover:underline">
+												#{p.folio}
+											</a>
+										</td>
+										<td class="whitespace-nowrap px-5 py-2.5 text-xs tabular-nums text-slate-500">
+											{formatDateTime(p.created_at)}
+										</td>
+										<td class="whitespace-nowrap px-5 py-2.5 text-xs font-medium text-slate-700">
+											{p.method === 'tarjeta' ? 'Tarjeta' : p.method === 'transferencia' ? 'Transferencia' : p.method}
+										</td>
+										<td class="px-5 py-2.5 font-mono text-xs text-slate-800">
+											{p.reference || <span class="text-slate-400">Sin referencia</span>}
+										</td>
+										<td class="whitespace-nowrap px-5 py-2.5 text-right font-mono text-xs font-semibold tabular-nums text-slate-900">
+											{formatCurrency(p.amount)}
+										</td>
+									</tr>
+								))}
+							</tbody>
+						</table>
+					</div>
+				</section>
+			)}
 
 			<!-- Movimientos manuales del turno -->
 			<section class="mb-8 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
@@ -691,6 +777,8 @@ const closedRegisters = registers.filter(
 			closed_at?: string | null;
 			opening_amount?: number;
 			cash_sales?: number;
+			card_sales?: number;
+			transfer_sales?: number;
 			other_sales?: number;
 			ingresos?: number;
 			retiros?: number;
@@ -717,7 +805,8 @@ const closedRegisters = registers.filter(
 				<hr style="border:none;border-top:1px dashed #64748b;margin:8px 0;" />
 				<div style="display:flex;justify-content:space-between;"><span>Fondo inicial:</span><span>${fmtCutMoney(Number(cut.opening_amount ?? 0))}</span></div>
 				${!isZ ? `<div style="display:flex;justify-content:space-between;"><span>Ventas efectivo:</span><span>${fmtCutMoney(Number(cut.cash_sales ?? 0))}</span></div>` : ''}
-				${!isZ ? `<div style="display:flex;justify-content:space-between;"><span>Otros medios:</span><span>${fmtCutMoney(Number(cut.other_sales ?? 0))}</span></div>` : ''}
+				${!isZ ? `<div style="display:flex;justify-content:space-between;"><span>Ventas tarjeta:</span><span>${fmtCutMoney(Number(cut.card_sales ?? 0))}</span></div>` : ''}
+				${!isZ ? `<div style="display:flex;justify-content:space-between;"><span>Ventas transferencia:</span><span>${fmtCutMoney(Number(cut.transfer_sales ?? 0))}</span></div>` : ''}
 				${!isZ ? `<div style="display:flex;justify-content:space-between;"><span>Ingresos:</span><span>+${fmtCutMoney(Number(cut.ingresos ?? 0))}</span></div>` : ''}
 				${!isZ ? `<div style="display:flex;justify-content:space-between;"><span>Retiros:</span><span>-${fmtCutMoney(Number(cut.retiros ?? 0))}</span></div>` : ''}
 				<div style="display:flex;justify-content:space-between;font-weight:700;margin-top:4px;"><span>Esperado:</span><span>${fmtCutMoney(Number(cut.expected_amount ?? 0))}</span></div>
