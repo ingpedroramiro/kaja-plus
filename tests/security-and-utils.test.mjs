@@ -44,6 +44,7 @@ import {
 } from '../src/lib/catalog.ts';
 import { checkRateLimit, resetRateLimit } from '../src/lib/rate-limit.ts';
 import { buildCsvResponse, csvEscape } from '../src/lib/csv.ts';
+import { buildSaleTicketHtml } from '../src/lib/ticket.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const readSrc = (rel) => readFileSync(resolve(ROOT, rel), 'utf8');
@@ -537,5 +538,134 @@ describe('Nuevas mejoras: seguridad, pagos mixtos, CSV, paginación y RPC repart
 		assert.match(readSrc('src/pages/api/reports-csv.ts'), /lib\/csv/);
 		assert.match(readSrc('src/pages/api/products-csv.ts'), /lib\/csv/);
 		assert.match(readSrc('src/pages/api/inventory-csv.ts'), /lib\/csv/);
+	});
+});
+
+describe('Fase A: zona horaria, filtros en servidor, permisos, entregas y ticket unificado', () => {
+	test('formatDate y formatDateTime aplican zona horaria explícita', () => {
+		const iso = '2026-12-28T02:30:00Z';
+		const mxDate = formatDate(iso, 'America/Mexico_City');
+		const utcDate = formatDate(iso, 'UTC');
+		assert.notEqual(mxDate, utcDate);
+	});
+
+	test('reportes, ventas e inventario no truncan created_at en UTC con slice(0, 10)', () => {
+		for (const file of [
+			'src/pages/reportes.astro',
+			'src/pages/ventas.astro',
+			'src/pages/inventario.astro',
+		]) {
+			const code = readSrc(file);
+			assert.equal(code.includes('created_at.slice(0, 10)'), false, `UTC slice en ${file}`);
+			assert.match(code, /getDateStringInTimeZone/);
+		}
+	});
+
+	test('buildSaleTicketHtml escapa XSS e incluye desglose de pagos mixtos e IVA opcional', () => {
+		const html = buildSaleTicketHtml({
+			business: { business_name: '<script>x</script>Kaja+', ticket_footer: 'Gracias' },
+			sale: {
+				folio: 42,
+				subtotal: 200,
+				discount: 0,
+				tax_amount: 27.59,
+				total: 200,
+				payment_method: 'mixto',
+				amount_received: 200,
+				change_amount: 0,
+				created_at: '2026-12-27T18:00:00Z',
+				cashier: 'Ana',
+			},
+			items: [{ product_name: 'Café <b>1kg</b>', quantity: 1, line_total: 200 }],
+			payments: [
+				{ method: 'efectivo', amount: 100, reference: null },
+				{ method: 'tarjeta', amount: 100, reference: 'AUTH123' },
+			],
+		});
+		assert.equal(html.includes('<script>'), false);
+		assert.match(html, /AUTH123/);
+		assert.match(html, /IVA incluido/);
+		assert.match(html, /Folio #42/);
+	});
+
+	test('deliveries.ts valida cantidades por unidad y copia unit desde products', () => {
+		const code = readSrc('src/pages/api/deliveries.ts');
+		assert.match(code, /isValidQuantityForUnit/);
+		assert.match(code, /products\(unit\)/);
+	});
+
+	test('password.ts aplica rate limit y cash-register.ts usa FK explícita', () => {
+		assert.match(readSrc('src/pages/api/profile/password.ts'), /checkRateLimit/);
+		assert.match(readSrc('src/pages/api/cash-register.ts'), /cash_registers_opened_by_fkey/);
+		assert.match(readSrc('src/pages/productos.astro'), /canExportCsv/);
+	});
+});
+
+describe('Fases B, C y D: POS avanzado, IVA, reportes, auditoría, proveedores, compras y devoluciones', () => {
+	test('Fase B: sales.ts envía p_customer_id y audita cancelación; pos.astro tiene hold, % y entrega rápida', () => {
+		const salesApi = readSrc('src/pages/api/sales.ts');
+		assert.match(salesApi, /p_customer_id/);
+		assert.match(salesApi, /logAuditEvent/);
+
+		const pos = readSrc('src/pages/pos.astro');
+		assert.match(pos, /kaja-pos-holds:/);
+		assert.match(pos, /quick-cash-modal/);
+		assert.match(pos, /quick-delivery-modal/);
+		assert.match(pos, /pos-customer/);
+
+		const historyApi = readSrc('src/pages/api/customers/history.ts');
+		assert.match(historyApi, /from\('sales'\)/);
+	});
+
+	test('Fase C: IVA incluido en settings/productos, reportes por RPC, CSVs admin y auditoría', () => {
+		assert.match(readSrc('src/lib/settings.ts'), /tax_enabled/);
+		assert.match(readSrc('src/lib/settings.ts'), /default_tax_rate/);
+		assert.match(readSrc('src/pages/api/admin/settings.ts'), /logAuditEvent/);
+		assert.match(readSrc('src/pages/api/products.ts'), /tax_rate/);
+		assert.match(readSrc('src/pages/api/products.ts'), /logAuditEvent/);
+		assert.match(readSrc('src/pages/api/admin/users.ts'), /logAuditEvent/);
+		assert.match(readSrc('src/pages/reportes.astro'), /get_sales_report_summary/);
+
+		for (const file of [
+			'src/pages/api/inventory-movements-csv.ts',
+			'src/pages/api/cash-registers-csv.ts',
+		]) {
+			const code = readSrc(file);
+			assert.match(code, /requireAdmin/);
+			assert.match(code, /buildCsvResponse/);
+			assert.doesNotMatch(code, /function\s+json\s*\(/);
+		}
+		assert.match(readSrc('src/pages/admin/auditoria.astro'), /audit_logs/);
+	});
+
+	test('Fase D: proveedores, compras, devoluciones parciales y protección en middleware/AppLayout', () => {
+		const suppliersApi = readSrc('src/pages/api/suppliers.ts');
+		assert.match(suppliersApi, /requireRole\(/);
+		assert.match(suppliersApi, /PHONE_REGEX/);
+		assert.doesNotMatch(suppliersApi, /function\s+json\s*\(/);
+
+		const purchasesApi = readSrc('src/pages/api/purchases.ts');
+		assert.match(purchasesApi, /rpc\('create_purchase'/);
+		assert.match(purchasesApi, /logAuditEvent/);
+		assert.doesNotMatch(purchasesApi, /function\s+json\s*\(/);
+
+		const returnsApi = readSrc('src/pages/api/sales/returns.ts');
+		assert.match(returnsApi, /requireAdmin/);
+		assert.match(returnsApi, /rpc\('create_sale_return'/);
+		assert.match(returnsApi, /logAuditEvent/);
+		assert.doesNotMatch(returnsApi, /function\s+json\s*\(/);
+
+		const middleware = readSrc('src/middleware.ts');
+		assert.match(middleware, /'\/proveedores'/);
+		assert.match(middleware, /'\/compras'/);
+		assert.match(middleware, /'\/api\/suppliers'/);
+		assert.match(middleware, /'\/api\/purchases'/);
+		assert.match(middleware, /'\/api\/inventory-movements-csv'/);
+		assert.match(middleware, /'\/api\/cash-registers-csv'/);
+
+		const layout = readSrc('src/layouts/AppLayout.astro');
+		assert.match(layout, /\/proveedores/);
+		assert.match(layout, /\/compras/);
+		assert.match(layout, /\/admin\/auditoria/);
 	});
 });

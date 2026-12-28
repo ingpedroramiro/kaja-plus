@@ -1,0 +1,861 @@
+---
+import AppLayout from '../layouts/AppLayout.astro';
+import Pagination from '../components/Pagination.astro';
+import { canManageCatalog } from '../lib/auth';
+import { formatCurrency, formatQuantity } from '../lib/catalog';
+import { formatDateTime } from '../lib/format';
+import { getPageSize, safeJsonForScript } from '../lib/http';
+
+const user = Astro.locals.user;
+const profile = Astro.locals.profile;
+
+if (!user) {
+	return Astro.redirect('/login', 302);
+}
+
+if (!canManageCatalog(profile?.role)) {
+	return Astro.redirect('/dashboard', 302);
+}
+
+const PAGE_SIZE = getPageSize(import.meta.env.DEFAULT_PAGE_SIZE);
+const pageParam = Number(Astro.url.searchParams.get('page') ?? '1');
+const currentPage = Number.isInteger(pageParam) && pageParam > 0 ? pageParam : 1;
+const rangeFrom = (currentPage - 1) * PAGE_SIZE;
+const rangeTo = rangeFrom + PAGE_SIZE - 1;
+
+const SELECT_PURCHASES =
+	'id, folio, supplier_id, supplier_name, invoice_ref, total, notes, status, created_by, created_at, profiles:created_by(full_name, username, email), purchase_items(id, product_id, product_name, unit, quantity, unit_cost, line_total)';
+
+const [purchasesRes, totalsRes, suppliersRes, productsRes] = await Promise.all([
+	Astro.locals.supabase
+		.from('purchases')
+		.select(SELECT_PURCHASES, { count: 'exact' })
+		.order('created_at', { ascending: false })
+		.range(rangeFrom, rangeTo),
+	Astro.locals.supabase.from('purchases').select('total'),
+	Astro.locals.supabase
+		.from('suppliers')
+		.select('id, name')
+		.eq('is_active', true)
+		.order('name', { ascending: true })
+		.limit(500),
+	Astro.locals.supabase
+		.from('products')
+		.select('id, name, sku, unit, cost_price, stock')
+		.eq('is_active', true)
+		.order('name', { ascending: true })
+		.limit(1000),
+]);
+
+interface PurchaseItemRow {
+	id: string;
+	product_id: string | null;
+	product_name: string;
+	unit: string;
+	quantity: number;
+	unit_cost: number;
+	line_total: number;
+}
+
+interface PurchaseRow {
+	id: string;
+	folio: number;
+	supplier_id: string | null;
+	supplier_name: string | null;
+	invoice_ref: string | null;
+	total: number;
+	notes: string | null;
+	status: string;
+	created_by: string;
+	created_at: string;
+	profiles?: { full_name: string | null; username: string | null; email: string | null } | null;
+	purchase_items?: PurchaseItemRow[];
+}
+
+const purchases = (purchasesRes.data ?? []) as unknown as PurchaseRow[];
+const totalPurchases = purchasesRes.count ?? purchases.length;
+const error = purchasesRes.error;
+
+const totalAmount = (totalsRes.data ?? []).reduce(
+	(sum, row) => sum + Number((row as { total?: number }).total ?? 0),
+	0
+);
+
+const activeSuppliers = (suppliersRes.data ?? []) as Array<{ id: string; name: string }>;
+const activeProducts = (productsRes.data ?? []) as Array<{
+	id: string;
+	name: string;
+	sku: string | null;
+	unit: string;
+	cost_price: number;
+	stock: number;
+}>;
+---
+
+<AppLayout title="Kaja+ | Compras" pageTitle="Compras y recepciones">
+	<!-- Encabezado -->
+	<div class="mb-6 flex flex-wrap items-center justify-between gap-4">
+		<div>
+			<h1 class="text-2xl font-bold tracking-tight text-slate-900">Compras y recepciones</h1>
+			<p class="mt-1 text-sm text-slate-500">
+				Registra entradas de mercancía de proveedores, suma stock automáticamente y actualiza costos.
+			</p>
+		</div>
+
+		<button
+			type="button"
+			id="open-purchase-btn"
+			class="inline-flex items-center gap-2 rounded-xl bg-kaja-primary px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-kaja-primary-light focus:outline-none focus:ring-2 focus:ring-kaja-primary/40"
+		>
+			<svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
+				<path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
+			</svg>
+			Nueva compra / Recepción
+		</button>
+	</div>
+
+	{error && (
+		<div class="mb-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+			No se pudieron cargar las compras. Intenta recargar la página.
+		</div>
+	)}
+
+	<!-- KPIs -->
+	<section class="mb-6 grid gap-4 sm:grid-cols-3">
+		<div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+			<p class="text-xs font-medium uppercase tracking-wider text-slate-500">Compras registradas</p>
+			<p class="mt-2 text-3xl font-bold tracking-tight text-slate-900 tabular-nums">{totalPurchases}</p>
+		</div>
+		<div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+			<p class="text-xs font-medium uppercase tracking-wider text-slate-500">Monto acumulado</p>
+			<p class="mt-2 font-mono text-2xl font-bold text-kaja-primary tabular-nums">
+				{formatCurrency(totalAmount)}
+			</p>
+		</div>
+		<div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+			<p class="text-xs font-medium uppercase tracking-wider text-slate-500">Proveedores activos</p>
+			<p class="mt-2 text-3xl font-bold tracking-tight text-emerald-700 tabular-nums">
+				{activeSuppliers.length}
+			</p>
+		</div>
+	</section>
+
+	<!-- Tabla paginada -->
+	<section class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
+		<div class="overflow-x-auto">
+			<table class="min-w-full divide-y divide-slate-200 text-sm">
+				<thead class="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
+					<tr>
+						<th class="px-5 py-3.5">Folio</th>
+						<th class="px-5 py-3.5">Fecha</th>
+						<th class="px-5 py-3.5">Proveedor</th>
+						<th class="px-5 py-3.5">Factura / Ref.</th>
+						<th class="px-5 py-3.5">Registró</th>
+						<th class="px-5 py-3.5 text-center">Partidas</th>
+						<th class="px-5 py-3.5 text-right">Total</th>
+						<th class="px-5 py-3.5 text-right">Acciones</th>
+					</tr>
+				</thead>
+				<tbody class="divide-y divide-slate-100 bg-white">
+					{purchases.map((p) => {
+						const actor =
+							p.profiles?.full_name?.trim() ||
+							(p.profiles?.username ? `@${p.profiles.username}` : p.profiles?.email) ||
+							'Usuario';
+						const itemsCount = Array.isArray(p.purchase_items) ? p.purchase_items.length : 0;
+						return (
+							<tr class="transition hover:bg-slate-50/70">
+								<td class="whitespace-nowrap px-5 py-3.5 font-mono font-bold text-slate-900">
+									#{p.folio}
+								</td>
+								<td class="whitespace-nowrap px-5 py-3.5 text-xs tabular-nums text-slate-500">
+									{formatDateTime(p.created_at)}
+								</td>
+								<td class="px-5 py-3.5 font-medium text-slate-900">
+									{p.supplier_name || <span class="italic text-slate-400">Sin proveedor</span>}
+								</td>
+								<td class="whitespace-nowrap px-5 py-3.5 font-mono text-xs text-slate-600">
+									{p.invoice_ref || <span class="font-sans italic text-slate-400">—</span>}
+								</td>
+								<td class="whitespace-nowrap px-5 py-3.5 text-slate-700">{actor}</td>
+								<td class="whitespace-nowrap px-5 py-3.5 text-center">
+									<span class="inline-flex min-w-8 justify-center rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
+										{itemsCount}
+									</span>
+								</td>
+								<td class="whitespace-nowrap px-5 py-3.5 text-right font-mono font-semibold tabular-nums text-slate-900">
+									{formatCurrency(p.total)}
+								</td>
+								<td class="whitespace-nowrap px-5 py-3.5 text-right">
+									<button
+										type="button"
+										class="rounded-lg border border-kaja-primary/30 bg-kaja-primary/5 px-3 py-1.5 text-xs font-semibold text-kaja-primary hover:bg-kaja-primary/10"
+										data-detail-btn
+										data-purchase={JSON.stringify({ ...p, actor })}
+									>
+										Ver detalle
+									</button>
+								</td>
+							</tr>
+						);
+					})}
+				</tbody>
+			</table>
+		</div>
+
+		{purchases.length === 0 && (
+			<div class="px-6 py-12 text-center">
+				<p class="text-sm font-semibold text-slate-700">No hay compras registradas</p>
+				<p class="mt-1 text-xs text-slate-500">
+					Registra tu primera recepción de mercancía para abastecer el inventario.
+				</p>
+			</div>
+		)}
+	</section>
+
+	<Pagination
+		page={currentPage}
+		pageSize={PAGE_SIZE}
+		totalItems={totalPurchases}
+		basePath="/compras"
+		itemLabel="compras"
+	/>
+
+	<!-- Modal Nueva Compra / Recepción -->
+	<div id="purchase-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[1px]">
+		<div class="flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl bg-white shadow-xl">
+			<div class="flex items-center justify-between border-b border-slate-100 px-6 py-4">
+				<div>
+					<h2 class="text-lg font-bold text-slate-900">Nueva compra / Recepción</h2>
+					<p class="mt-0.5 text-xs text-slate-500">
+						Las cantidades recibidas se sumarán al stock y se registrará un movimiento de entrada.
+					</p>
+				</div>
+				<button
+					type="button"
+					id="close-purchase-x"
+					class="rounded-lg p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+					aria-label="Cerrar modal"
+				>
+					<svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+						<path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+					</svg>
+				</button>
+			</div>
+
+			<form id="purchase-form" class="flex flex-1 flex-col overflow-hidden">
+				<div class="flex-1 space-y-5 overflow-y-auto px-6 py-5">
+					<div class="grid gap-4 sm:grid-cols-2">
+						<div>
+							<label for="purchase-supplier-id" class="mb-1 block text-xs font-semibold text-slate-700">
+								Proveedor activo
+							</label>
+							<select
+								id="purchase-supplier-id"
+								class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-kaja-primary focus:outline-none focus:ring-2 focus:ring-kaja-primary/20"
+							>
+								<option value="">Otro / escribir nombre libre</option>
+								{activeSuppliers.map((sup) => (
+									<option value={sup.id}>{sup.name}</option>
+								))}
+							</select>
+						</div>
+
+						<div id="supplier-free-wrap">
+							<label for="purchase-supplier-name" class="mb-1 block text-xs font-semibold text-slate-700">
+								Nombre del proveedor (libre)
+							</label>
+							<input
+								type="text"
+								id="purchase-supplier-name"
+								maxlength="120"
+								placeholder="Ej. Mercado Central"
+								class="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-kaja-primary focus:outline-none focus:ring-2 focus:ring-kaja-primary/20"
+							/>
+						</div>
+					</div>
+
+					<div class="grid gap-4 sm:grid-cols-2">
+						<div>
+							<label for="purchase-invoice" class="mb-1 block text-xs font-semibold text-slate-700">
+								Referencia de factura / remisión
+							</label>
+							<input
+								type="text"
+								id="purchase-invoice"
+								maxlength="80"
+								placeholder="Ej. FAC-001245"
+								class="w-full rounded-xl border border-slate-300 px-3.5 py-2 font-mono text-sm text-slate-900 focus:border-kaja-primary focus:outline-none focus:ring-2 focus:ring-kaja-primary/20"
+							/>
+						</div>
+
+						<div class="flex items-end pb-1.5">
+							<label class="inline-flex cursor-pointer items-center gap-2.5 text-sm text-slate-700">
+								<input
+									type="checkbox"
+									id="purchase-update-cost"
+									checked
+									class="h-4 w-4 rounded border-slate-300 text-kaja-primary focus:ring-kaja-primary/30"
+								/>
+								<span class="font-medium">Actualizar precio de costo de los productos</span>
+							</label>
+						</div>
+					</div>
+
+					<!-- Partidas -->
+					<div>
+						<div class="mb-2 flex items-center justify-between">
+							<h3 class="text-xs font-semibold uppercase tracking-wider text-slate-500">
+								Productos recibidos *
+							</h3>
+							<button
+								type="button"
+								id="add-item-btn"
+								class="inline-flex items-center gap-1 rounded-lg border border-kaja-primary/30 bg-kaja-primary/5 px-3 py-1.5 text-xs font-semibold text-kaja-primary transition hover:bg-kaja-primary/10"
+							>
+								+ Agregar producto
+							</button>
+						</div>
+
+						{activeProducts.length === 0 ? (
+							<div class="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+								No hay productos activos en el catálogo. Crea productos antes de registrar una compra.
+							</div>
+						) : (
+							<div class="overflow-hidden rounded-xl border border-slate-200">
+								<div class="overflow-x-auto">
+									<table class="min-w-full divide-y divide-slate-200 text-sm">
+										<thead class="bg-slate-50 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+											<tr>
+												<th class="px-3 py-2.5">Producto</th>
+												<th class="w-28 px-3 py-2.5">Cantidad</th>
+												<th class="w-32 px-3 py-2.5">Costo unit.</th>
+												<th class="w-28 px-3 py-2.5 text-right">Subtotal</th>
+												<th class="w-10 px-2 py-2.5"></th>
+											</tr>
+										</thead>
+										<tbody id="purchase-items-tbody" class="divide-y divide-slate-100"></tbody>
+									</table>
+								</div>
+								<div class="flex items-center justify-between border-t border-slate-200 bg-slate-50/80 px-4 py-3">
+									<span class="text-xs font-semibold uppercase tracking-wider text-slate-500">
+										Total general
+									</span>
+									<span id="purchase-grand-total" class="font-mono text-lg font-bold tabular-nums text-kaja-primary">
+										$0.00
+									</span>
+								</div>
+							</div>
+						)}
+					</div>
+
+					<div>
+						<label for="purchase-notes" class="mb-1 block text-xs font-semibold text-slate-700">
+							Notas
+						</label>
+						<textarea
+							id="purchase-notes"
+							rows="2"
+							maxlength="500"
+							placeholder="Observaciones de entrega, estado de la mercancía..."
+							class="w-full resize-none rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-kaja-primary focus:outline-none focus:ring-2 focus:ring-kaja-primary/20"
+						></textarea>
+					</div>
+
+					<p id="purchase-error" class="hidden rounded-lg bg-red-50 px-3 py-2 text-xs font-medium text-red-700"></p>
+				</div>
+
+				<div class="flex items-center justify-end gap-2 border-t border-slate-100 bg-slate-50/60 px-6 py-3.5">
+					<button
+						type="button"
+						id="cancel-purchase-btn"
+						class="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50"
+					>
+						Cancelar
+					</button>
+					<button
+						type="submit"
+						id="save-purchase-btn"
+						disabled={activeProducts.length === 0}
+						class="rounded-xl bg-kaja-primary px-4 py-2 text-sm font-semibold text-white transition hover:bg-kaja-primary-light disabled:opacity-60"
+					>
+						Registrar compra
+					</button>
+				</div>
+			</form>
+		</div>
+	</div>
+
+	<!-- Modal Ver Detalle -->
+	<div id="detail-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[1px]">
+		<div class="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-xl">
+			<div class="flex items-start justify-between gap-4 border-b border-slate-100 px-6 py-4">
+				<div>
+					<h2 id="detail-title" class="text-lg font-bold text-slate-900">Detalle de compra</h2>
+					<p id="detail-meta" class="mt-0.5 text-xs text-slate-500"></p>
+				</div>
+				<button
+					type="button"
+					id="detail-close-x"
+					class="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+					aria-label="Cerrar detalle"
+				>
+					<svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+						<path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+					</svg>
+				</button>
+			</div>
+
+			<div id="detail-body" class="flex-1 space-y-5 overflow-y-auto px-6 py-5 text-sm"></div>
+
+			<div class="flex items-center justify-end gap-2 border-t border-slate-100 bg-slate-50/60 px-6 py-3.5">
+				<button
+					type="button"
+					id="detail-close-btn"
+					class="rounded-xl bg-kaja-primary px-4 py-2 text-sm font-semibold text-white transition hover:bg-kaja-primary-light"
+				>
+					Cerrar
+				</button>
+			</div>
+		</div>
+	</div>
+
+	<!-- Toast -->
+	<div
+		id="toast"
+		class="pointer-events-none fixed bottom-5 right-5 z-[60] hidden rounded-xl px-4 py-3 text-sm font-medium text-white shadow-lg"
+		role="status"
+		aria-live="polite"
+	></div>
+
+	<script
+		type="application/json"
+		id="active-products-json"
+		set:html={safeJsonForScript(activeProducts)}
+	/>
+
+	<script>
+		import {
+			formatCurrency,
+			formatQuantity,
+			getQuantityStep,
+			isValidQuantityForUnit,
+		} from '../lib/catalog';
+		import { escapeHtml as esc } from '../lib/http';
+
+		interface CatalogProduct {
+			id: string;
+			name: string;
+			sku: string | null;
+			unit: string;
+			cost_price: number;
+			stock: number;
+		}
+
+		interface PurchaseItemDetail {
+			product_name?: string;
+			unit?: string;
+			quantity?: number;
+			unit_cost?: number;
+			line_total?: number;
+		}
+
+		interface PurchaseDetail {
+			id?: string;
+			folio?: number;
+			supplier_name?: string | null;
+			invoice_ref?: string | null;
+			total?: number;
+			notes?: string | null;
+			created_at?: string;
+			actor?: string;
+			purchase_items?: PurchaseItemDetail[];
+		}
+
+		const productsEl = document.getElementById('active-products-json');
+		const catalogProducts: CatalogProduct[] = productsEl?.textContent
+			? JSON.parse(productsEl.textContent)
+			: [];
+		const productsById = new Map<string, CatalogProduct>(
+			catalogProducts.map((p) => [p.id, p])
+		);
+
+		const toastEl = document.getElementById('toast');
+		let toastTimer: ReturnType<typeof setTimeout> | undefined;
+		function showToast(message: string, isError = false) {
+			if (!toastEl) return;
+			toastEl.textContent = message;
+			toastEl.className = `fixed bottom-5 right-5 z-[60] rounded-xl px-4 py-3 text-sm font-medium text-white shadow-lg ${
+				isError ? 'bg-red-600' : 'bg-emerald-600'
+			}`;
+			if (toastTimer) clearTimeout(toastTimer);
+			toastTimer = setTimeout(() => {
+				toastEl.classList.add('hidden');
+			}, 3200);
+		}
+
+		const fmtDate = (iso?: string | null) => {
+			if (!iso) return 'N/D';
+			return new Intl.DateTimeFormat('es-MX', {
+				dateStyle: 'short',
+				timeStyle: 'short',
+			}).format(new Date(iso));
+		};
+
+		// Modal Nueva Compra
+		const purchaseModal = document.getElementById('purchase-modal');
+		const purchaseForm = document.getElementById('purchase-form') as HTMLFormElement | null;
+		const supplierSelect = document.getElementById('purchase-supplier-id') as HTMLSelectElement | null;
+		const supplierNameInput = document.getElementById('purchase-supplier-name') as HTMLInputElement | null;
+		const supplierFreeWrap = document.getElementById('supplier-free-wrap');
+		const invoiceInput = document.getElementById('purchase-invoice') as HTMLInputElement | null;
+		const updateCostInput = document.getElementById('purchase-update-cost') as HTMLInputElement | null;
+		const notesInput = document.getElementById('purchase-notes') as HTMLTextAreaElement | null;
+		const itemsTbody = document.getElementById('purchase-items-tbody');
+		const grandTotalEl = document.getElementById('purchase-grand-total');
+		const purchaseError = document.getElementById('purchase-error');
+		const savePurchaseBtn = document.getElementById('save-purchase-btn') as HTMLButtonElement | null;
+
+		function syncSupplierField() {
+			if (!supplierSelect || !supplierFreeWrap) return;
+			const hasSelected = Boolean(supplierSelect.value);
+			supplierFreeWrap.classList.toggle('opacity-60', hasSelected);
+			if (supplierNameInput) {
+				supplierNameInput.disabled = hasSelected;
+				if (hasSelected) {
+					supplierNameInput.value = supplierSelect.options[supplierSelect.selectedIndex]?.text ?? '';
+				} else {
+					supplierNameInput.value = '';
+				}
+			}
+		}
+
+		supplierSelect?.addEventListener('change', syncSupplierField);
+
+		function recalcTotals() {
+			if (!itemsTbody || !grandTotalEl) return;
+			let grand = 0;
+			itemsTbody.querySelectorAll<HTMLTableRowElement>('tr[data-item-row]').forEach((row) => {
+				const qtyInput = row.querySelector<HTMLInputElement>('[data-qty-input]');
+				const costInput = row.querySelector<HTMLInputElement>('[data-cost-input]');
+				const subtotalEl = row.querySelector<HTMLElement>('[data-line-subtotal]');
+				const qty = Number(qtyInput?.value ?? 0);
+				const cost = Number(costInput?.value ?? 0);
+				const line = Number.isFinite(qty) && Number.isFinite(cost) && qty > 0 && cost >= 0
+					? Math.round(qty * cost * 100) / 100
+					: 0;
+				grand += line;
+				if (subtotalEl) subtotalEl.textContent = formatCurrency(line);
+			});
+			grandTotalEl.textContent = formatCurrency(Math.round(grand * 100) / 100);
+		}
+
+		function addItemRow() {
+			if (!itemsTbody || catalogProducts.length === 0) return;
+
+			const tr = document.createElement('tr');
+			tr.setAttribute('data-item-row', '');
+
+			const optionsHtml = catalogProducts
+				.map(
+					(p) =>
+						`<option value="${esc(p.id)}">${esc(p.name)}${p.sku ? ` (${esc(p.sku)})` : ''} · ${esc(p.unit)}</option>`
+				)
+				.join('');
+
+			const first = catalogProducts[0];
+			const initialStep = getQuantityStep(first.unit);
+
+			tr.innerHTML = `
+				<td class="px-3 py-2">
+					<select data-product-select class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-kaja-primary focus:outline-none">
+						${optionsHtml}
+					</select>
+				</td>
+				<td class="px-3 py-2">
+					<input
+						type="number"
+						data-qty-input
+						min="${initialStep}"
+						step="${initialStep}"
+						value="1"
+						required
+						class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-right font-mono text-xs text-slate-900 focus:border-kaja-primary focus:outline-none"
+					/>
+				</td>
+				<td class="px-3 py-2">
+					<input
+						type="number"
+						data-cost-input
+						min="0"
+						step="0.01"
+						value="${Number(first.cost_price ?? 0).toFixed(2)}"
+						required
+						class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-right font-mono text-xs text-slate-900 focus:border-kaja-primary focus:outline-none"
+					/>
+				</td>
+				<td class="whitespace-nowrap px-3 py-2 text-right font-mono text-xs font-semibold tabular-nums text-slate-900" data-line-subtotal>
+					${formatCurrency(Number(first.cost_price ?? 0))}
+				</td>
+				<td class="px-2 py-2 text-right">
+					<button
+						type="button"
+						data-remove-row
+						class="rounded-lg p-1 text-slate-400 transition hover:bg-red-50 hover:text-red-600"
+						aria-label="Quitar partida"
+					>
+						<svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+							<path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+						</svg>
+					</button>
+				</td>
+			`;
+
+			const prodSelect = tr.querySelector<HTMLSelectElement>('[data-product-select]');
+			const qtyInput = tr.querySelector<HTMLInputElement>('[data-qty-input]');
+			const costInput = tr.querySelector<HTMLInputElement>('[data-cost-input]');
+			const removeBtn = tr.querySelector<HTMLButtonElement>('[data-remove-row]');
+
+			prodSelect?.addEventListener('change', () => {
+				const prod = productsById.get(prodSelect.value);
+				if (!prod) return;
+				const step = getQuantityStep(prod.unit);
+				if (qtyInput) {
+					qtyInput.step = step;
+					qtyInput.min = step;
+					const cur = Number(qtyInput.value);
+					if (!isValidQuantityForUnit(cur, prod.unit) || cur <= 0) {
+						qtyInput.value = '1';
+					}
+				}
+				if (costInput) {
+					costInput.value = Number(prod.cost_price ?? 0).toFixed(2);
+				}
+				recalcTotals();
+			});
+
+			qtyInput?.addEventListener('input', recalcTotals);
+			costInput?.addEventListener('input', recalcTotals);
+			removeBtn?.addEventListener('click', () => {
+				tr.remove();
+				recalcTotals();
+			});
+
+			itemsTbody.appendChild(tr);
+			recalcTotals();
+		}
+
+		function openPurchaseModal() {
+			if (!purchaseModal || !purchaseForm) return;
+			purchaseForm.reset();
+			if (updateCostInput) updateCostInput.checked = true;
+			if (purchaseError) {
+				purchaseError.classList.add('hidden');
+				purchaseError.textContent = '';
+			}
+			syncSupplierField();
+			if (itemsTbody) {
+				itemsTbody.innerHTML = '';
+				if (catalogProducts.length > 0) addItemRow();
+			}
+			purchaseModal.classList.remove('hidden');
+			purchaseModal.classList.add('flex');
+		}
+
+		function closePurchaseModal() {
+			purchaseModal?.classList.add('hidden');
+			purchaseModal?.classList.remove('flex');
+		}
+
+		document.getElementById('open-purchase-btn')?.addEventListener('click', openPurchaseModal);
+		document.getElementById('close-purchase-x')?.addEventListener('click', closePurchaseModal);
+		document.getElementById('cancel-purchase-btn')?.addEventListener('click', closePurchaseModal);
+		document.getElementById('add-item-btn')?.addEventListener('click', addItemRow);
+		purchaseModal?.addEventListener('click', (e) => {
+			if (e.target === purchaseModal) closePurchaseModal();
+		});
+
+		purchaseForm?.addEventListener('submit', async (e) => {
+			e.preventDefault();
+			if (!itemsTbody || !purchaseError || !savePurchaseBtn) return;
+
+			purchaseError.classList.add('hidden');
+			purchaseError.textContent = '';
+
+			const rows = Array.from(itemsTbody.querySelectorAll<HTMLTableRowElement>('tr[data-item-row]'));
+			if (rows.length === 0) {
+				purchaseError.textContent = 'Agrega al menos un producto a la compra.';
+				purchaseError.classList.remove('hidden');
+				return;
+			}
+
+			const items: Array<{ product_id: string; quantity: number; unit_cost: number }> = [];
+			for (const row of rows) {
+				const prodId = row.querySelector<HTMLSelectElement>('[data-product-select]')?.value ?? '';
+				const qty = Number(row.querySelector<HTMLInputElement>('[data-qty-input]')?.value ?? 0);
+				const unitCost = Number(row.querySelector<HTMLInputElement>('[data-cost-input]')?.value ?? -1);
+				const prod = productsById.get(prodId);
+
+				if (!prod) {
+					purchaseError.textContent = 'Selecciona un producto válido en cada partida.';
+					purchaseError.classList.remove('hidden');
+					return;
+				}
+				if (!Number.isFinite(qty) || qty <= 0) {
+					purchaseError.textContent = `La cantidad de "${prod.name}" debe ser mayor a 0.`;
+					purchaseError.classList.remove('hidden');
+					return;
+				}
+				if (!isValidQuantityForUnit(qty, prod.unit)) {
+					purchaseError.textContent = `El producto "${prod.name}" (${prod.unit}) requiere cantidades enteras.`;
+					purchaseError.classList.remove('hidden');
+					return;
+				}
+				if (!Number.isFinite(unitCost) || unitCost < 0) {
+					purchaseError.textContent = `El costo unitario de "${prod.name}" debe ser mayor o igual a 0.`;
+					purchaseError.classList.remove('hidden');
+					return;
+				}
+				items.push({ product_id: prodId, quantity: qty, unit_cost: unitCost });
+			}
+
+			const supplierId = supplierSelect?.value.trim() || null;
+			const supplierName = supplierId
+				? supplierSelect?.options[supplierSelect.selectedIndex]?.text ?? null
+				: supplierNameInput?.value.trim() || null;
+
+			savePurchaseBtn.disabled = true;
+			try {
+				const res = await fetch('/api/purchases', {
+					method: 'POST',
+					headers: { 'Content-Type': 'application/json' },
+					body: JSON.stringify({
+						supplier_id: supplierId,
+						supplier_name: supplierName,
+						invoice_ref: invoiceInput?.value.trim() || null,
+						notes: notesInput?.value.trim() || null,
+						update_cost: updateCostInput ? updateCostInput.checked : true,
+						items,
+					}),
+				});
+				const payload = await res.json().catch(() => ({}));
+				if (!res.ok) {
+					purchaseError.textContent = payload?.error || 'No se pudo registrar la compra.';
+					purchaseError.classList.remove('hidden');
+					savePurchaseBtn.disabled = false;
+					return;
+				}
+				closePurchaseModal();
+				showToast('Compra registrada e inventario actualizado.');
+				setTimeout(() => window.location.reload(), 600);
+			} catch {
+				purchaseError.textContent = 'Error de conexión con el servidor.';
+				purchaseError.classList.remove('hidden');
+				savePurchaseBtn.disabled = false;
+			}
+		});
+
+		// Modal Ver Detalle
+		const detailModal = document.getElementById('detail-modal');
+		const detailTitle = document.getElementById('detail-title');
+		const detailMeta = document.getElementById('detail-meta');
+		const detailBody = document.getElementById('detail-body');
+
+		function closeDetailModal() {
+			detailModal?.classList.add('hidden');
+			detailModal?.classList.remove('flex');
+		}
+
+		document.querySelectorAll<HTMLButtonElement>('[data-detail-btn]').forEach((btn) => {
+			btn.addEventListener('click', () => {
+				const p = JSON.parse(btn.dataset.purchase ?? '{}') as PurchaseDetail;
+				const items = Array.isArray(p.purchase_items) ? p.purchase_items : [];
+
+				if (detailTitle) detailTitle.textContent = `Compra #${p.folio ?? ''}`;
+				if (detailMeta) {
+					detailMeta.textContent = `${fmtDate(p.created_at)} · Registró: ${p.actor || 'Usuario'}`;
+				}
+
+				if (detailBody) {
+					const itemsRows =
+						items.length > 0
+							? items
+									.map(
+										(i) => `<tr>
+											<td class="px-4 py-2.5 font-medium text-slate-900">${esc(i.product_name)}</td>
+											<td class="whitespace-nowrap px-4 py-2.5 text-xs text-slate-500">${esc(i.unit)}</td>
+											<td class="whitespace-nowrap px-4 py-2.5 text-right font-mono text-xs tabular-nums text-slate-700">${esc(formatQuantity(i.quantity))}</td>
+											<td class="whitespace-nowrap px-4 py-2.5 text-right font-mono text-xs tabular-nums text-slate-700">${formatCurrency(i.unit_cost)}</td>
+											<td class="whitespace-nowrap px-4 py-2.5 text-right font-mono text-xs font-semibold tabular-nums text-slate-900">${formatCurrency(i.line_total)}</td>
+										</tr>`
+									)
+									.join('')
+							: `<tr><td colspan="5" class="px-4 py-6 text-center text-xs text-slate-500">Sin partidas registradas.</td></tr>`;
+
+					detailBody.innerHTML = `
+						<div class="grid gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4 text-xs sm:grid-cols-2">
+							<div>
+								<span class="text-slate-500">Proveedor</span>
+								<p class="mt-0.5 font-semibold text-slate-900">${esc(p.supplier_name || 'Sin proveedor')}</p>
+							</div>
+							<div>
+								<span class="text-slate-500">Factura / Referencia</span>
+								<p class="mt-0.5 font-mono font-semibold text-slate-900">${esc(p.invoice_ref || '—')}</p>
+							</div>
+						</div>
+
+						<div>
+							<h3 class="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">
+								Partidas recibidas (${items.length})
+							</h3>
+							<div class="overflow-hidden rounded-xl border border-slate-200">
+								<table class="min-w-full divide-y divide-slate-200 text-sm">
+									<thead class="bg-slate-50 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+										<tr>
+											<th class="px-4 py-2.5">Producto</th>
+											<th class="px-4 py-2.5">Unidad</th>
+											<th class="px-4 py-2.5 text-right">Cant.</th>
+											<th class="px-4 py-2.5 text-right">Costo unit.</th>
+											<th class="px-4 py-2.5 text-right">Subtotal</th>
+										</tr>
+									</thead>
+									<tbody class="divide-y divide-slate-100">${itemsRows}</tbody>
+								</table>
+							</div>
+						</div>
+
+						<div class="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50/70 px-4 py-3">
+							<span class="text-xs font-semibold uppercase tracking-wider text-slate-500">Total de la compra</span>
+							<span class="font-mono text-base font-bold tabular-nums text-kaja-primary">${formatCurrency(p.total)}</span>
+						</div>
+
+						${
+							p.notes?.trim()
+								? `<div class="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-700">
+										<p class="font-semibold text-slate-900">Notas</p>
+										<p class="mt-1">${esc(p.notes)}</p>
+								   </div>`
+								: ''
+						}
+					`;
+				}
+
+				detailModal?.classList.remove('hidden');
+				detailModal?.classList.add('flex');
+			});
+		});
+
+		document.getElementById('detail-close-btn')?.addEventListener('click', closeDetailModal);
+		document.getElementById('detail-close-x')?.addEventListener('click', closeDetailModal);
+		detailModal?.addEventListener('click', (e) => {
+			if (e.target === detailModal) closeDetailModal();
+		});
+
+		document.addEventListener('keydown', (e) => {
+			if (e.key === 'Escape') {
+				closePurchaseModal();
+				closeDetailModal();
+			}
+		});
+	</script>
+</AppLayout>

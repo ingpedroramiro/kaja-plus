@@ -2,10 +2,10 @@
 import AppLayout from '../layouts/AppLayout.astro';
 import Pagination from '../components/Pagination.astro';
 import { canUsePos } from '../lib/auth';
-import { getPageSize, safeJsonForScript } from '../lib/http';
-import { formatDateTime } from '../lib/format';
+import { getPageSize, isValidDateParam, safeJsonForScript } from '../lib/http';
+import { formatDateTime, getDateRangeBoundsIso, getDateStringInTimeZone } from '../lib/format';
 import { getBusinessSettings } from '../lib/settings';
-import { PAYMENT_METHODS, PAYMENT_METHOD_LABELS, formatCurrency, type PaymentMethod } from '../lib/catalog';
+import { PAYMENT_METHODS, PAYMENT_METHOD_LABELS, formatCurrency, isPaymentMethod, type PaymentMethod } from '../lib/catalog';
 
 const user = Astro.locals.user;
 const profile = Astro.locals.profile;
@@ -26,16 +26,70 @@ const rangeFrom = (currentPage - 1) * PAGE_SIZE;
 const rangeTo = rangeFrom + PAGE_SIZE - 1;
 const folioParam = Astro.url.searchParams.get('folio')?.trim() ?? '';
 const parsedFolio = /^\d+$/.test(folioParam) ? Number(folioParam) : null;
+const fromParam = Astro.url.searchParams.get('from')?.trim() ?? '';
+const toParam = Astro.url.searchParams.get('to')?.trim() ?? '';
+const validFrom = isValidDateParam(fromParam) ? fromParam : '';
+const validTo = isValidDateParam(toParam) ? toParam : '';
+const cashierParam = isAdmin ? (Astro.url.searchParams.get('cashier')?.trim() ?? 'all') : 'all';
+const rawMethodParam = Astro.url.searchParams.get('method')?.trim() ?? 'all';
+const methodParam = isPaymentMethod(rawMethodParam) ? rawMethodParam : 'all';
+const rawStatusParam = Astro.url.searchParams.get('status')?.trim() ?? 'all';
+const statusParam =
+	rawStatusParam === 'completada' || rawStatusParam === 'cancelada' ? rawStatusParam : 'all';
+const hasActiveFilters = Boolean(
+	validFrom || validTo || cashierParam !== 'all' || methodParam !== 'all' || statusParam !== 'all'
+);
 
 const SELECT_SALES =
-	'id, folio, cashier_id, subtotal, discount, total, payment_method, amount_received, change_amount, status, notes, cancel_reason, cancelled_at, created_at, profiles:cashier_id(full_name, username, email), sale_items(id, product_name, unit_price, quantity, line_total), sale_payments(id, method, amount, reference)';
+	'id, folio, cashier_id, subtotal, discount, tax_amount, total, payment_method, amount_received, change_amount, status, notes, cancel_reason, cancelled_at, created_at, customer_id, customers(id, full_name), profiles:cashier_id(full_name, username, email), sale_items(id, product_id, product_name, unit_price, quantity, line_total, tax_rate, tax_amount), sale_payments(id, method, amount, reference), sale_returns(id, refund_method, total_refund, reason, created_at, sale_return_items(id, sale_item_id, product_name, quantity, unit_price, line_total))';
 
-const [salesRes, businessSettings] = await Promise.all([
+const applySaleFilters = <T extends {
+	gte: (col: string, val: string) => T;
+	lte: (col: string, val: string) => T;
+	eq: (col: string, val: string) => T;
+}>(query: T): T => {
+	let q = query;
+	if (validFrom) q = q.gte('created_at', getDateRangeBoundsIso(validFrom).startIso);
+	if (validTo) q = q.lte('created_at', getDateRangeBoundsIso(validTo).endIso);
+	if (isAdmin && cashierParam !== 'all') q = q.eq('cashier_id', cashierParam);
+	if (methodParam !== 'all') q = q.eq('payment_method', methodParam);
+	if (statusParam !== 'all') q = q.eq('status', statusParam);
+	return q;
+};
+
+const salesQuery = applySaleFilters(
 	Astro.locals.supabase
 		.from('sales')
 		.select(SELECT_SALES, { count: 'exact' })
 		.order('created_at', { ascending: false })
-		.range(rangeFrom, rangeTo),
+		.range(rangeFrom, rangeTo)
+);
+
+const completedKpiQuery = applySaleFilters(
+	Astro.locals.supabase
+		.from('sales')
+		.select('total', { count: 'exact' })
+		.eq('status', 'completada')
+);
+
+const cancelledKpiQuery = applySaleFilters(
+	Astro.locals.supabase
+		.from('sales')
+		.select('id', { count: 'exact', head: true })
+		.eq('status', 'cancelada')
+);
+
+const [salesRes, completedKpiRes, cancelledKpiRes, cashiersRes, businessSettings] = await Promise.all([
+	salesQuery,
+	completedKpiQuery,
+	cancelledKpiQuery,
+	isAdmin
+		? Astro.locals.supabase
+				.from('profiles')
+				.select('id, full_name, username, email')
+				.in('role', ['admin', 'cajero'])
+				.order('full_name', { ascending: true })
+		: Promise.resolve({ data: [] }),
 	getBusinessSettings(Astro.locals.supabase),
 ]);
 const { data: salesData, count: totalCount, error } = salesRes;
@@ -46,6 +100,7 @@ interface SaleRow {
 	cashier_id: string;
 	subtotal: number;
 	discount: number;
+	tax_amount?: number | null;
 	total: number;
 	payment_method: PaymentMethod;
 	amount_received: number;
@@ -55,19 +110,39 @@ interface SaleRow {
 	cancel_reason: string | null;
 	cancelled_at: string | null;
 	created_at: string;
+	customer_id?: string | null;
+	customers?: { id: string; full_name: string } | null;
 	profiles?: { full_name: string | null; username: string | null; email: string | null } | null;
 	sale_items?: Array<{
 		id: string;
+		product_id?: string | null;
 		product_name: string;
 		unit_price: number;
 		quantity: number;
 		line_total: number;
+		tax_rate?: number | null;
+		tax_amount?: number | null;
 	}>;
 	sale_payments?: Array<{
 		id: string;
 		method: string;
 		amount: number;
 		reference?: string | null;
+	}>;
+	sale_returns?: Array<{
+		id: string;
+		refund_method: string;
+		total_refund: number;
+		reason: string;
+		created_at: string;
+		sale_return_items?: Array<{
+			id: string;
+			sale_item_id: string;
+			product_name: string;
+			quantity: number;
+			unit_price: number;
+			line_total: number;
+		}>;
 	}>;
 }
 
@@ -83,17 +158,31 @@ if (parsedFolio !== null && !sales.some((s) => s.folio === parsedFolio)) {
 	}
 }
 const totalSales = totalCount ?? sales.length;
-const completedSales = sales.filter((s) => s.status === 'completada');
-const cancelledCount = sales.length - completedSales.length;
-const totalRevenue = completedSales.reduce((sum, s) => sum + Number(s.total ?? 0), 0);
+const completedCount = completedKpiRes.count ?? 0;
+const cancelledCount = cancelledKpiRes.count ?? 0;
+const totalRevenue = (completedKpiRes.data ?? []).reduce(
+	(sum, s) => sum + Number((s as { total?: number }).total ?? 0),
+	0
+);
 
 const cashiersMap = new Map<string, string>();
+for (const p of (cashiersRes.data ?? []) as Array<{
+	id: string;
+	full_name: string | null;
+	username: string | null;
+	email: string | null;
+}>) {
+	const name = p.full_name?.trim() || (p.username ? `@${p.username}` : p.email) || 'Cajero';
+	cashiersMap.set(p.id, name);
+}
 for (const s of sales) {
-	const name =
-		s.profiles?.full_name?.trim() ||
-		(s.profiles?.username ? `@${s.profiles.username}` : s.profiles?.email) ||
-		'Cajero';
-	cashiersMap.set(s.cashier_id, name);
+	if (!cashiersMap.has(s.cashier_id)) {
+		const name =
+			s.profiles?.full_name?.trim() ||
+			(s.profiles?.username ? `@${s.profiles.username}` : s.profiles?.email) ||
+			'Cajero';
+		cashiersMap.set(s.cashier_id, name);
+	}
 }
 ---
 
@@ -124,52 +213,66 @@ for (const s of sales) {
 		<section class="mb-6 grid gap-4 sm:grid-cols-3">
 			<div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
 				<p class="text-xs font-medium uppercase tracking-wider text-slate-500">Ventas completadas</p>
-				<p class="mt-2 text-3xl font-bold text-slate-900 tabular-nums">{completedSales.length}</p>
-				<p class="mt-0.5 text-xs text-slate-400">De las últimas {sales.length} ventas</p>
+				<p class="mt-2 text-3xl font-bold text-slate-900 tabular-nums">{completedCount}</p>
+				<p class="mt-0.5 text-xs text-slate-400">
+					{hasActiveFilters ? 'Según filtros activos' : 'Total histórico'}
+				</p>
 			</div>
 			<div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
 				<p class="text-xs font-medium uppercase tracking-wider text-slate-500">Monto acumulado</p>
 				<p class="mt-2 font-mono text-2xl font-bold text-kaja-primary tabular-nums">
 					{formatCurrency(totalRevenue)}
 				</p>
-				<p class="mt-0.5 text-xs text-slate-400">De las últimas {sales.length} ventas</p>
+				<p class="mt-0.5 text-xs text-slate-400">
+					{hasActiveFilters ? 'Según filtros activos' : 'Ventas completadas'}
+				</p>
 			</div>
 			<div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
 				<p class="text-xs font-medium uppercase tracking-wider text-slate-500">Canceladas</p>
 				<p class="mt-2 text-3xl font-bold text-red-600 tabular-nums">{cancelledCount}</p>
-				<p class="mt-0.5 text-xs text-slate-400">De las últimas {sales.length} ventas</p>
+				<p class="mt-0.5 text-xs text-slate-400">
+					{hasActiveFilters ? 'Según filtros activos' : 'Total histórico'}
+				</p>
 			</div>
 		</section>
 
-		<!-- Filtros -->
-		<section class="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+		<!-- Filtros en servidor -->
+		<form method="GET" action="/ventas" class="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
 			<div class="flex flex-wrap items-center gap-2">
-				<input type="date" id="f-from" aria-label="Desde" class="rounded-xl border border-slate-200 px-3 py-2 text-sm" />
-				<input type="date" id="f-to" aria-label="Hasta" class="rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+				<input type="date" id="f-from" name="from" value={validFrom} aria-label="Desde" class="rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+				<input type="date" id="f-to" name="to" value={validTo} aria-label="Hasta" class="rounded-xl border border-slate-200 px-3 py-2 text-sm" />
 				{isAdmin && (
-					<select id="f-cashier" aria-label="Filtrar por cajero" class="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm">
-						<option value="all">Todos los cajeros</option>
+					<select id="f-cashier" name="cashier" aria-label="Filtrar por cajero" class="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm">
+						<option value="all" selected={cashierParam === 'all'}>Todos los cajeros</option>
 						{Array.from(cashiersMap.entries()).map(([id, name]) => (
-							<option value={id}>{name}</option>
+							<option value={id} selected={cashierParam === id}>{name}</option>
 						))}
 					</select>
 				)}
-				<select id="f-method" aria-label="Filtrar por método de pago" class="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm">
-					<option value="all">Todos los métodos</option>
+				<select id="f-method" name="method" aria-label="Filtrar por método de pago" class="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm">
+					<option value="all" selected={methodParam === 'all'}>Todos los métodos</option>
 					{PAYMENT_METHODS.map((m) => (
-						<option value={m}>{PAYMENT_METHOD_LABELS[m]}</option>
+						<option value={m} selected={methodParam === m}>{PAYMENT_METHOD_LABELS[m]}</option>
 					))}
 				</select>
-				<select id="f-status" aria-label="Filtrar por estado" class="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm">
-					<option value="all">Todos los estados</option>
-					<option value="completada">Completadas</option>
-					<option value="cancelada">Canceladas</option>
+				<select id="f-status" name="status" aria-label="Filtrar por estado" class="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm">
+					<option value="all" selected={statusParam === 'all'}>Todos los estados</option>
+					<option value="completada" selected={statusParam === 'completada'}>Completadas</option>
+					<option value="cancelada" selected={statusParam === 'cancelada'}>Canceladas</option>
 				</select>
+				<button type="submit" class="rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800">
+					Filtrar
+				</button>
+				{hasActiveFilters && (
+					<a href="/ventas" class="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">
+						Limpiar
+					</a>
+				)}
 			</div>
 			<span id="sales-count" class="text-xs font-medium text-slate-500">
-				{sales.length} {sales.length === 1 ? 'venta' : 'ventas'}
+				{totalSales} {totalSales === 1 ? 'venta' : 'ventas'}
 			</span>
-		</section>
+		</form>
 
 		<!-- Tabla -->
 		<section class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
@@ -189,7 +292,7 @@ for (const s of sales) {
 					<tbody class="divide-y divide-slate-100">
 						{sales.map((s) => {
 							const cashier = cashiersMap.get(s.cashier_id) ?? 'Cajero';
-							const dateKey = s.created_at.slice(0, 10);
+							const dateKey = getDateStringInTimeZone(new Date(s.created_at));
 							return (
 								<tr
 									class="transition hover:bg-slate-50/70"
@@ -272,6 +375,13 @@ for (const s of sales) {
 			totalItems={totalSales}
 			basePath="/ventas"
 			itemLabel="ventas"
+			extraParams={{
+				from: validFrom || undefined,
+				to: validTo || undefined,
+				cashier: cashierParam !== 'all' ? cashierParam : undefined,
+				method: methodParam !== 'all' ? methodParam : undefined,
+				status: statusParam !== 'all' ? statusParam : undefined,
+			}}
 		/>
 	</div>
 
@@ -301,6 +411,15 @@ for (const s of sales) {
 			<div id="detail-body" class="flex-1 space-y-5 overflow-y-auto px-6 py-5 text-sm"></div>
 
 			<div class="flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 bg-slate-50/60 px-6 py-3.5">
+				{isAdmin && (
+					<button
+						type="button"
+						id="detail-return-btn"
+						class="hidden rounded-xl border border-amber-300 bg-amber-50 px-4 py-2 text-sm font-semibold text-amber-800 transition hover:bg-amber-100"
+					>
+						Devolución parcial
+					</button>
+				)}
 				<button
 					type="button"
 					id="detail-reprint-btn"
@@ -318,6 +437,112 @@ for (const s of sales) {
 			</div>
 		</div>
 	</div>
+
+	<!-- Modal Devolución Parcial (solo admin) -->
+	{isAdmin && (
+		<div id="return-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[1px] print:hidden">
+			<div class="flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl bg-white shadow-xl">
+				<div class="flex items-start justify-between gap-4 border-b border-slate-100 px-6 py-4">
+					<div>
+						<h2 id="return-title" class="text-lg font-bold text-slate-900">Devolución parcial</h2>
+						<p class="mt-0.5 text-xs text-slate-500">
+							Indica la cantidad a devolver por partida. El stock se reingresará automáticamente.
+						</p>
+					</div>
+					<button
+						type="button"
+						id="return-close-x"
+						class="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+						aria-label="Cerrar modal de devolución"
+					>
+						<svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+							<path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+						</svg>
+					</button>
+				</div>
+
+				<form id="return-form" class="flex flex-1 flex-col overflow-hidden">
+					<input type="hidden" id="return-sale-id" />
+					<div class="flex-1 space-y-4 overflow-y-auto px-6 py-5">
+						<div class="overflow-hidden rounded-xl border border-slate-200">
+							<table class="min-w-full divide-y divide-slate-200 text-sm">
+								<thead class="bg-slate-50 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+									<tr>
+										<th class="px-3.5 py-2.5">Producto</th>
+										<th class="px-3.5 py-2.5 text-right">Pendiente</th>
+										<th class="w-28 px-3.5 py-2.5 text-right">Devolver</th>
+									</tr>
+								</thead>
+								<tbody id="return-items-tbody" class="divide-y divide-slate-100"></tbody>
+							</table>
+						</div>
+
+						<div class="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50/70 px-4 py-2.5 text-xs">
+							<span class="font-semibold text-slate-600">Reembolso estimado</span>
+							<span id="return-estimated-total" class="font-mono text-sm font-bold tabular-nums text-kaja-primary">
+								$0.00
+							</span>
+						</div>
+
+						<div class="grid gap-4 sm:grid-cols-2">
+							<div>
+								<label for="return-method" class="mb-1 block text-xs font-semibold text-slate-700">
+									Método de reembolso *
+								</label>
+								<select
+									id="return-method"
+									required
+									class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-kaja-primary focus:outline-none focus:ring-2 focus:ring-kaja-primary/20"
+								>
+									<option value="efectivo">Efectivo</option>
+									<option value="tarjeta">Tarjeta</option>
+									<option value="transferencia">Transferencia</option>
+								</select>
+							</div>
+							<div class="flex items-end">
+								<p class="text-[11px] text-slate-500">
+									Si reembolsas en efectivo con caja abierta, se registrará un retiro automático en caja.
+								</p>
+							</div>
+						</div>
+
+						<div>
+							<label for="return-reason" class="mb-1 block text-xs font-semibold text-slate-700">
+								Motivo de devolución *
+							</label>
+							<textarea
+								id="return-reason"
+								rows="2"
+								maxlength="300"
+								required
+								placeholder="Ej. Producto defectuoso, cambio solicitado por el cliente..."
+								class="w-full resize-none rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-kaja-primary focus:outline-none focus:ring-2 focus:ring-kaja-primary/20"
+							></textarea>
+						</div>
+
+						<p id="return-error" class="hidden rounded-lg bg-red-50 px-3 py-2 text-xs font-medium text-red-700"></p>
+					</div>
+
+					<div class="flex items-center justify-end gap-2 border-t border-slate-100 bg-slate-50/60 px-6 py-3.5">
+						<button
+							type="button"
+							id="return-close-btn"
+							class="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+						>
+							Cancelar
+						</button>
+						<button
+							type="submit"
+							id="return-submit-btn"
+							class="rounded-xl bg-kaja-accent px-4 py-2 text-sm font-semibold text-slate-950 transition hover:bg-kaja-accent-dark disabled:opacity-60"
+						>
+							Registrar devolución
+						</button>
+					</div>
+				</form>
+			</div>
+		</div>
+	)}
 
 	<!-- Modal Cancelación (solo admin) -->
 	{isAdmin && (
@@ -372,13 +597,17 @@ for (const s of sales) {
 	<script>
 		import { PAYMENT_METHOD_LABELS, type PaymentMethod } from '../lib/catalog';
 		import { escapeHtml as esc } from '../lib/http';
+		import { buildSaleTicketHtml } from '../lib/ticket';
 
 		interface SaleItemPayload {
 			id?: string;
+			product_id?: string | null;
 			product_name?: string;
 			unit_price?: number;
 			quantity?: number;
 			line_total?: number;
+			tax_rate?: number | null;
+			tax_amount?: number | null;
 		}
 		interface SalePaymentPayload {
 			id?: string;
@@ -386,12 +615,29 @@ for (const s of sales) {
 			amount?: number;
 			reference?: string | null;
 		}
+		interface SaleReturnItemPayload {
+			id?: string;
+			sale_item_id?: string;
+			product_name?: string;
+			quantity?: number;
+			unit_price?: number;
+			line_total?: number;
+		}
+		interface SaleReturnPayload {
+			id?: string;
+			refund_method?: string;
+			total_refund?: number;
+			reason?: string;
+			created_at?: string;
+			sale_return_items?: SaleReturnItemPayload[];
+		}
 		interface SalePayload {
 			id?: string;
 			folio?: number;
 			cashier?: string;
 			subtotal?: number;
 			discount?: number;
+			tax_amount?: number | null;
 			total?: number;
 			payment_method?: string;
 			amount_received?: number | null;
@@ -401,8 +647,11 @@ for (const s of sales) {
 			cancel_reason?: string | null;
 			cancelled_at?: string | null;
 			created_at?: string;
+			customer_id?: string | null;
+			customers?: { id?: string; full_name?: string } | null;
 			sale_items?: SaleItemPayload[];
 			sale_payments?: SalePaymentPayload[];
+			sale_returns?: SaleReturnPayload[];
 		}
 
 		const getMethodLabel = (method?: string | null) => {
@@ -418,40 +667,6 @@ for (const s of sales) {
 			}).format(new Date(iso));
 		};
 
-		const fFrom = document.getElementById('f-from') as HTMLInputElement | null;
-		const fTo = document.getElementById('f-to') as HTMLInputElement | null;
-		const fCashier = document.getElementById('f-cashier') as HTMLSelectElement | null;
-		const fMethod = document.getElementById('f-method') as HTMLSelectElement | null;
-		const fStatus = document.getElementById('f-status') as HTMLSelectElement | null;
-		const rows = Array.from(document.querySelectorAll<HTMLTableRowElement>('[data-sale-row]'));
-		const countEl = document.getElementById('sales-count');
-		const emptyEl = document.getElementById('sales-empty');
-
-		function applyFilters() {
-			const from = fFrom?.value ?? '';
-			const to = fTo?.value ?? '';
-			const cashier = fCashier?.value ?? 'all';
-			const method = fMethod?.value ?? 'all';
-			const status = fStatus?.value ?? 'all';
-			let visible = 0;
-
-			for (const row of rows) {
-				const d = row.dataset.date ?? '';
-				const ok =
-					(!from || d >= from) &&
-					(!to || d <= to) &&
-					(cashier === 'all' || row.dataset.cashier === cashier) &&
-					(method === 'all' || row.dataset.method === method) &&
-					(status === 'all' || row.dataset.status === status);
-				row.classList.toggle('hidden', !ok);
-				if (ok) visible++;
-			}
-			if (countEl) countEl.textContent = `${visible} ${visible === 1 ? 'venta' : 'ventas'}`;
-			emptyEl?.classList.toggle('hidden', visible > 0);
-		}
-
-		[fFrom, fTo, fCashier, fMethod, fStatus].forEach((el) => el?.addEventListener('change', applyFilters));
-
 		const fmtMoney = (n: number) =>
 			new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' }).format(n);
 		const ticketEl = document.getElementById('printable-ticket');
@@ -462,48 +677,16 @@ for (const s of sales) {
 
 		function printSaleTicket(sale: SalePayload) {
 			if (!ticketEl) return;
-			const items = Array.isArray(sale.sale_items) ? sale.sale_items : [];
-			const payments = Array.isArray(sale.sale_payments) ? sale.sale_payments : [];
-			const dateStr = fmtDate(sale.created_at);
-			const methodLabel = getMethodLabel(sale.payment_method);
-
-			const paymentsHtml =
-				payments.length > 0
-					? payments
-							.map(
-								(p) =>
-									`<div style="display:flex;justify-content:space-between;font-size:11px;color:#334155;"><span>· ${esc(getMethodLabel(p.method))}${p.reference ? ` (${esc(p.reference)})` : ''}:</span><span>${fmtMoney(Number(p.amount ?? 0))}</span></div>`
-							)
-							.join('')
-					: '';
-
-			ticketEl.innerHTML = `
-				<div style="text-align:center;margin-bottom:8px;">
-					<div style="font-size:16px;font-weight:700;">${esc(biz.business_name || 'Kaja+')}</div>
-					${biz.address ? `<div style="font-size:10px;">${esc(biz.address)}</div>` : ''}
-					${biz.phone ? `<div style="font-size:10px;">Tel: ${esc(biz.phone)}</div>` : ''}
-					${biz.tax_id ? `<div style="font-size:10px;">RFC: ${esc(biz.tax_id)}</div>` : ''}
-					<div style="margin-top:4px;">Folio #${esc(sale.folio)}</div>
-					<div>${dateStr}</div>
-					<div>Atendió: ${esc(sale.cashier || 'Cajero')}</div>
-					${sale.status === 'cancelada' ? '<div style="font-weight:700;margin-top:4px;">*** CANCELADA ***</div>' : ''}
-				</div>
-				<hr style="border:none;border-top:1px dashed #64748b;margin:8px 0;" />
-				${items
-					.map(
-						(i) =>
-							`<div style="display:flex;justify-content:space-between;gap:8px;margin-bottom:4px;"><span>${esc(i.quantity)} x ${esc(i.product_name)}</span><span>${fmtMoney(Number(i.line_total ?? 0))}</span></div>`
-					)
-					.join('')}
-				<hr style="border:none;border-top:1px dashed #64748b;margin:8px 0;" />
-				<div style="display:flex;justify-content:space-between;"><span>Subtotal:</span><span>${fmtMoney(Number(sale.subtotal ?? 0))}</span></div>
-				${Number(sale.discount ?? 0) > 0 ? `<div style="display:flex;justify-content:space-between;"><span>Descuento:</span><span>-${fmtMoney(Number(sale.discount ?? 0))}</span></div>` : ''}
-				<div style="display:flex;justify-content:space-between;font-weight:700;font-size:14px;margin-top:4px;"><span>TOTAL:</span><span>${fmtMoney(Number(sale.total ?? 0))}</span></div>
-				<div style="display:flex;justify-content:space-between;margin-top:4px;"><span>Pago (${esc(methodLabel)}):</span><span>${fmtMoney(Number(sale.amount_received ?? sale.total ?? 0))}</span></div>
-				${paymentsHtml}
-				${Number(sale.change_amount ?? 0) > 0 ? `<div style="display:flex;justify-content:space-between;"><span>Cambio:</span><span>${fmtMoney(Number(sale.change_amount ?? 0))}</span></div>` : ''}
-				${biz.ticket_footer ? `<div style="text-align:center;margin-top:10px;font-size:10px;">${esc(biz.ticket_footer)}</div>` : ''}
-			`;
+			ticketEl.innerHTML = buildSaleTicketHtml({
+				business: biz,
+				sale: {
+					...sale,
+					tax_amount: sale.tax_amount ?? undefined,
+					customer_name: sale.customers?.full_name ?? null,
+				},
+				items: Array.isArray(sale.sale_items) ? sale.sale_items : [],
+				payments: Array.isArray(sale.sale_payments) ? sale.sale_payments : [],
+			});
 			window.print();
 		}
 
@@ -520,7 +703,32 @@ for (const s of sales) {
 		const detailStatus = document.getElementById('detail-status');
 		const detailMeta = document.getElementById('detail-meta');
 		const detailBody = document.getElementById('detail-body');
+		const detailReturnBtn = document.getElementById('detail-return-btn');
 		let currentDetailSale: SalePayload | null = null;
+
+		const getPendingReturnItems = (sale: SalePayload) => {
+			const items = Array.isArray(sale.sale_items) ? sale.sale_items : [];
+			const returns = Array.isArray(sale.sale_returns) ? sale.sale_returns : [];
+			const returnedByItem = new Map<string, number>();
+			for (const ret of returns) {
+				for (const ri of ret.sale_return_items ?? []) {
+					if (!ri.sale_item_id) continue;
+					const prev = returnedByItem.get(ri.sale_item_id) ?? 0;
+					returnedByItem.set(
+						ri.sale_item_id,
+						Math.round((prev + Number(ri.quantity ?? 0)) * 1000) / 1000
+					);
+				}
+			}
+			return items
+				.map((item) => {
+					const origQty = Number(item.quantity ?? 0);
+					const retQty = item.id ? (returnedByItem.get(item.id) ?? 0) : 0;
+					const remaining = Math.max(0, Math.round((origQty - retQty) * 1000) / 1000);
+					return { item, remaining };
+				})
+				.filter((entry) => Boolean(entry.item.id) && entry.remaining > 0);
+		};
 
 		const closeDetailModal = () => {
 			detailModal?.classList.add('hidden');
@@ -533,7 +741,14 @@ for (const s of sales) {
 				currentDetailSale = sale;
 				const items = Array.isArray(sale.sale_items) ? sale.sale_items : [];
 				const payments = Array.isArray(sale.sale_payments) ? sale.sale_payments : [];
+				const returns = Array.isArray(sale.sale_returns) ? sale.sale_returns : [];
 				const isCancelled = sale.status === 'cancelada';
+				const pendingItems = getPendingReturnItems(sale);
+
+				if (detailReturnBtn) {
+					const canPartialReturn = !isCancelled && sale.status === 'completada' && pendingItems.length > 0;
+					detailReturnBtn.classList.toggle('hidden', !canPartialReturn);
+				}
 
 				if (detailTitle) detailTitle.textContent = `Venta #${sale.folio ?? ''}`;
 				if (detailStatus) {
@@ -542,7 +757,10 @@ for (const s of sales) {
 						: '<span class="inline-flex rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">Completada</span>';
 				}
 				if (detailMeta) {
-					detailMeta.textContent = `${fmtDate(sale.created_at)} · Atendió: ${sale.cashier || 'Cajero'}`;
+					const customerSuffix = sale.customers?.full_name
+						? ` · Cliente: ${sale.customers.full_name}`
+						: '';
+					detailMeta.textContent = `${fmtDate(sale.created_at)} · Atendió: ${sale.cashier || 'Cajero'}${customerSuffix}`;
 				}
 
 				if (detailBody) {
@@ -581,6 +799,46 @@ for (const s of sales) {
 							   </div>`
 							: '';
 
+					const taxAmount = Number(sale.tax_amount ?? 0);
+
+					const returnsBlock =
+						returns.length > 0
+							? `<div class="space-y-2.5">
+									<h3 class="text-xs font-semibold uppercase tracking-wider text-amber-700">
+										Devoluciones registradas (${returns.length})
+									</h3>
+									<div class="space-y-2">
+										${returns
+											.map((ret) => {
+												const retItems = Array.isArray(ret.sale_return_items)
+													? ret.sale_return_items
+													: [];
+												const retItemsHtml = retItems
+													.map(
+														(ri) => `<li class="flex items-center justify-between gap-2 text-[11px] text-slate-700">
+															<span>${esc(ri.quantity)} × ${esc(ri.product_name)}</span>
+															<span class="font-mono font-semibold tabular-nums">${fmtMoney(Number(ri.line_total ?? 0))}</span>
+														</li>`
+													)
+													.join('');
+												return `<div class="rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 text-xs">
+													<div class="flex flex-wrap items-center justify-between gap-2">
+														<span class="font-semibold text-amber-900">
+															${esc(fmtDate(ret.created_at))} · ${esc(getMethodLabel(ret.refund_method))}
+														</span>
+														<span class="font-mono font-bold tabular-nums text-amber-900">
+															-${fmtMoney(Number(ret.total_refund ?? 0))}
+														</span>
+													</div>
+													${ret.reason ? `<p class="mt-1 text-amber-900/90">Motivo: ${esc(ret.reason)}</p>` : ''}
+													${retItemsHtml ? `<ul class="mt-2 space-y-1 border-t border-amber-200/80 pt-2">${retItemsHtml}</ul>` : ''}
+												</div>`;
+											})
+											.join('')}
+									</div>
+							   </div>`
+							: '';
+
 					const notesBlock = sale.notes?.trim()
 						? `<div class="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-700">
 								<p class="font-semibold text-slate-900">Notas</p>
@@ -590,6 +848,14 @@ for (const s of sales) {
 
 					detailBody.innerHTML = `
 						${cancelBlock}
+						${
+							sale.customers?.full_name
+								? `<div class="rounded-xl border border-slate-200 bg-slate-50/70 px-4 py-2.5 text-xs text-slate-700">
+										<span class="font-semibold text-slate-500">Cliente:</span>
+										<span class="ml-1 font-semibold text-slate-900">${esc(sale.customers.full_name)}</span>
+								   </div>`
+								: ''
+						}
 						<div>
 							<h3 class="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">
 								Productos vendidos (${items.length})
@@ -649,6 +915,14 @@ for (const s of sales) {
 										   </div>`
 										: ''
 								}
+								${
+									taxAmount > 0
+										? `<div class="mt-1 flex items-center justify-between text-slate-700">
+												<span>IVA incluido</span>
+												<span class="font-mono tabular-nums text-slate-900">${fmtMoney(taxAmount)}</span>
+										   </div>`
+										: ''
+								}
 								<div class="mt-2 flex items-center justify-between border-t border-slate-200 pt-2 text-sm font-bold text-slate-900">
 									<span>Total</span>
 									<span class="font-mono tabular-nums text-kaja-primary">${fmtMoney(Number(sale.total ?? 0))}</span>
@@ -656,6 +930,7 @@ for (const s of sales) {
 							</div>
 						</div>
 
+						${returnsBlock}
 						${notesBlock}
 					`;
 				}
@@ -671,10 +946,179 @@ for (const s of sales) {
 			if (e.target === detailModal) closeDetailModal();
 		});
 		document.addEventListener('keydown', (e) => {
-			if (e.key === 'Escape') closeDetailModal();
+			if (e.key === 'Escape') {
+				closeDetailModal();
+				closeReturnModal();
+			}
 		});
 		document.getElementById('detail-reprint-btn')?.addEventListener('click', () => {
 			if (currentDetailSale) printSaleTicket(currentDetailSale);
+		});
+
+		// Devolución parcial (solo admin)
+		const returnModal = document.getElementById('return-modal');
+		const returnTitle = document.getElementById('return-title');
+		const returnSaleIdInput = document.getElementById('return-sale-id') as HTMLInputElement | null;
+		const returnItemsTbody = document.getElementById('return-items-tbody');
+		const returnEstimatedTotal = document.getElementById('return-estimated-total');
+		const returnMethodSelect = document.getElementById('return-method') as HTMLSelectElement | null;
+		const returnReasonInput = document.getElementById('return-reason') as HTMLTextAreaElement | null;
+		const returnErr = document.getElementById('return-error');
+		const returnSubmitBtn = document.getElementById('return-submit-btn') as HTMLButtonElement | null;
+
+		const closeReturnModal = () => {
+			returnModal?.classList.add('hidden');
+			returnModal?.classList.remove('flex');
+		};
+
+		const recalcReturnTotal = () => {
+			if (!returnItemsTbody || !returnEstimatedTotal) return;
+			let total = 0;
+			returnItemsTbody.querySelectorAll<HTMLInputElement>('[data-return-qty]').forEach((input) => {
+				const qty = Number(input.value ?? 0);
+				const price = Number(input.dataset.unitPrice ?? 0);
+				if (Number.isFinite(qty) && qty > 0 && Number.isFinite(price)) {
+					total += qty * price;
+				}
+			});
+			returnEstimatedTotal.textContent = fmtMoney(Math.round(total * 100) / 100);
+		};
+
+		detailReturnBtn?.addEventListener('click', () => {
+			if (!currentDetailSale || !returnModal || !returnItemsTbody || !returnSaleIdInput) return;
+			const pending = getPendingReturnItems(currentDetailSale);
+			if (pending.length === 0) return;
+
+			returnSaleIdInput.value = currentDetailSale.id ?? '';
+			if (returnTitle) returnTitle.textContent = `Devolución parcial · Venta #${currentDetailSale.folio ?? ''}`;
+			if (returnMethodSelect) returnMethodSelect.value = 'efectivo';
+			if (returnReasonInput) returnReasonInput.value = '';
+			if (returnErr) {
+				returnErr.classList.add('hidden');
+				returnErr.textContent = '';
+			}
+
+			returnItemsTbody.innerHTML = pending
+				.map(({ item, remaining }) => {
+					const step =
+						Number.isInteger(Number(item.quantity ?? 0)) && Number.isInteger(remaining)
+							? '1'
+							: '0.001';
+					return `<tr>
+						<td class="px-3.5 py-2.5">
+							<div class="font-medium text-slate-900">${esc(item.product_name)}</div>
+							<div class="font-mono text-[11px] text-slate-500">${fmtMoney(Number(item.unit_price ?? 0))} c/u</div>
+						</td>
+						<td class="whitespace-nowrap px-3.5 py-2.5 text-right font-mono text-xs tabular-nums text-slate-600">
+							${esc(remaining)}
+						</td>
+						<td class="px-3.5 py-2.5 text-right">
+							<input
+								type="number"
+								data-return-qty
+								data-sale-item-id="${esc(item.id)}"
+								data-unit-price="${esc(item.unit_price ?? 0)}"
+								data-max="${esc(remaining)}"
+								min="0"
+								max="${esc(remaining)}"
+								step="${step}"
+								value="0"
+								class="w-24 rounded-lg border border-slate-300 px-2.5 py-1.5 text-right font-mono text-xs text-slate-900 focus:border-kaja-primary focus:outline-none"
+							/>
+						</td>
+					</tr>`;
+				})
+				.join('');
+
+			returnItemsTbody.querySelectorAll<HTMLInputElement>('[data-return-qty]').forEach((input) => {
+				input.addEventListener('input', recalcReturnTotal);
+			});
+			recalcReturnTotal();
+
+			closeDetailModal();
+			returnModal.classList.remove('hidden');
+			returnModal.classList.add('flex');
+		});
+
+		document.getElementById('return-close-btn')?.addEventListener('click', closeReturnModal);
+		document.getElementById('return-close-x')?.addEventListener('click', closeReturnModal);
+		returnModal?.addEventListener('click', (e) => {
+			if (e.target === returnModal) closeReturnModal();
+		});
+
+		document.getElementById('return-form')?.addEventListener('submit', async (e) => {
+			e.preventDefault();
+			if (
+				!returnSaleIdInput ||
+				!returnItemsTbody ||
+				!returnMethodSelect ||
+				!returnReasonInput ||
+				!returnErr ||
+				!returnSubmitBtn
+			) {
+				return;
+			}
+			returnErr.classList.add('hidden');
+			returnErr.textContent = '';
+
+			const items: Array<{ sale_item_id: string; quantity: number }> = [];
+			const inputs = Array.from(returnItemsTbody.querySelectorAll<HTMLInputElement>('[data-return-qty]'));
+			for (const input of inputs) {
+				const qty = Number(input.value ?? 0);
+				const max = Number(input.dataset.max ?? 0);
+				if (!Number.isFinite(qty) || qty < 0) {
+					returnErr.textContent = 'Ingresa cantidades válidas mayores o iguales a 0.';
+					returnErr.classList.remove('hidden');
+					return;
+				}
+				if (qty > max) {
+					returnErr.textContent = 'La cantidad a devolver no puede superar la cantidad pendiente.';
+					returnErr.classList.remove('hidden');
+					return;
+				}
+				if (qty > 0 && input.dataset.saleItemId) {
+					items.push({ sale_item_id: input.dataset.saleItemId, quantity: qty });
+				}
+			}
+
+			if (items.length === 0) {
+				returnErr.textContent = 'Indica al menos una partida con cantidad mayor a 0 para devolver.';
+				returnErr.classList.remove('hidden');
+				return;
+			}
+
+			const reason = returnReasonInput.value.trim();
+			if (!reason) {
+				returnErr.textContent = 'El motivo de la devolución es obligatorio.';
+				returnErr.classList.remove('hidden');
+				return;
+			}
+
+			returnSubmitBtn.disabled = true;
+			try {
+				const res = await fetch('/api/sales/returns', {
+					method: 'POST',
+					headers: { 'Content-Type': 'application/json' },
+					body: JSON.stringify({
+						sale_id: returnSaleIdInput.value,
+						refund_method: returnMethodSelect.value,
+						reason,
+						items,
+					}),
+				});
+				const payload = await res.json().catch(() => ({}));
+				if (!res.ok) {
+					returnErr.textContent = payload?.error || 'No se pudo registrar la devolución.';
+					returnErr.classList.remove('hidden');
+					returnSubmitBtn.disabled = false;
+					return;
+				}
+				window.location.reload();
+			} catch {
+				returnErr.textContent = 'Error de conexión con el servidor.';
+				returnErr.classList.remove('hidden');
+				returnSubmitBtn.disabled = false;
+			}
 		});
 
 		// Apertura automática por URL (?folio=...) al navegar desde Entregas

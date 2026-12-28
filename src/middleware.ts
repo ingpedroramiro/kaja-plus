@@ -15,6 +15,8 @@ const PROTECTED_PREFIXES = [
 	'/categorias',
 	'/productos',
 	'/inventario',
+	'/proveedores',
+	'/compras',
 	'/pos',
 	'/caja',
 	'/ventas',
@@ -23,7 +25,14 @@ const PROTECTED_PREFIXES = [
 	'/reportes',
 	'/api/profile',
 ];
-const ADMIN_PREFIXES = ['/admin', '/api/admin', '/reportes', '/api/reports-csv'];
+const ADMIN_PREFIXES = [
+	'/admin',
+	'/api/admin',
+	'/reportes',
+	'/api/reports-csv',
+	'/api/inventory-movements-csv',
+	'/api/cash-registers-csv',
+];
 const CSRF_PROTECTED_PREFIXES = [
 	'/api/auth/login',
 	'/api/auth/logout',
@@ -32,6 +41,8 @@ const CSRF_PROTECTED_PREFIXES = [
 	'/api/categories',
 	'/api/products',
 	'/api/inventory',
+	'/api/suppliers',
+	'/api/purchases',
 	'/api/sales',
 	'/api/cash-register',
 	'/api/deliveries',

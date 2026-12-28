@@ -30,6 +30,7 @@ export interface Product {
 	unit: ProductUnit;
 	cost_price: number;
 	sale_price: number;
+	tax_rate?: number | null;
 	stock: number;
 	min_stock: number;
 	is_active: boolean;
@@ -93,6 +94,7 @@ export const MOVEMENT_TYPES = [
 	'merma',
 	'venta',
 	'cancelacion',
+	'devolucion',
 ] as const;
 export type MovementType = (typeof MOVEMENT_TYPES)[number];
 
@@ -106,6 +108,7 @@ export const MOVEMENT_TYPE_LABELS: Record<MovementType, string> = {
 	merma: 'Merma',
 	venta: 'Venta',
 	cancelacion: 'Cancelación',
+	devolucion: 'Devolución',
 };
 
 export function isManualMovementType(value: string): value is ManualMovementType {
