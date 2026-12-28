@@ -24,6 +24,7 @@ import {
 	getInitials,
 	getRoleBadgeClass,
 	getTimeZoneOffset,
+	isValidTimeZone,
 } from '../src/lib/format.ts';
 import {
 	canManageAllCashRegisters,
@@ -667,5 +668,31 @@ describe('Fases B, C y D: POS avanzado, IVA, reportes, auditoría, proveedores, 
 		assert.match(layout, /\/proveedores/);
 		assert.match(layout, /\/compras/);
 		assert.match(layout, /\/admin\/auditoria/);
+	});
+
+	test('Zona horaria configurable en /admin/configuracion, settings.ts y ticket.ts', () => {
+		assert.equal(isValidTimeZone('America/Mazatlan'), true);
+		assert.equal(isValidTimeZone('America/Mexico_City'), true);
+		assert.equal(isValidTimeZone('Invalid/Timezone'), false);
+		assert.equal(isValidTimeZone(''), false);
+
+		const ticketMx = buildSaleTicketHtml({
+			business: { business_name: 'Kaja+', timezone: 'America/Mexico_City' },
+			sale: { folio: 1, subtotal: 100, total: 100, payment_method: 'efectivo', created_at: '2026-12-28T06:30:00Z' },
+			items: [],
+		});
+		const ticketMz = buildSaleTicketHtml({
+			business: { business_name: 'Kaja+', timezone: 'America/Mazatlan' },
+			sale: { folio: 1, subtotal: 100, total: 100, payment_method: 'efectivo', created_at: '2026-12-28T06:30:00Z' },
+			items: [],
+		});
+		assert.notEqual(ticketMx, ticketMz);
+
+		assert.match(readSrc('src/lib/settings.ts'), /invalidateBusinessSettingsCache/);
+		assert.match(readSrc('src/lib/settings.ts'), /page_size/);
+		assert.match(readSrc('src/pages/api/admin/settings.ts'), /isValidTimeZone/);
+		assert.match(readSrc('src/pages/api/admin/settings.ts'), /page_size/);
+		assert.match(readSrc('src/pages/admin/configuracion.astro'), /s-timezone/);
+		assert.match(readSrc('src/pages/admin/configuracion.astro'), /s-page-size/);
 	});
 });

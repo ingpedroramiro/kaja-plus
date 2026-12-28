@@ -1,3 +1,6 @@
+import { getAppTimeZone, isValidTimeZone } from './format';
+import { getPageSize } from './http';
+
 export type TicketWidth = '58mm' | '80mm';
 
 export interface BusinessSettings {
@@ -10,6 +13,8 @@ export interface BusinessSettings {
 	ticket_width: TicketWidth;
 	tax_enabled: boolean;
 	default_tax_rate: number;
+	timezone: string;
+	page_size: number;
 	updated_at?: string | null;
 }
 
@@ -23,15 +28,29 @@ export const DEFAULT_BUSINESS_SETTINGS: BusinessSettings = {
 	ticket_width: '80mm',
 	tax_enabled: false,
 	default_tax_rate: 16,
+	timezone: getAppTimeZone(),
+	page_size: getPageSize(),
 };
 
+const SETTINGS_TTL_MS = 30_000;
+let cachedSettings: { value: BusinessSettings; expiresAt: number } | null = null;
+
+export function invalidateBusinessSettingsCache(): void {
+	cachedSettings = null;
+}
+
 export async function getBusinessSettings(
-	supabase: App.Locals['supabase']
+	supabase: App.Locals['supabase'],
+	options?: { bypassCache?: boolean }
 ): Promise<BusinessSettings> {
+	if (!options?.bypassCache && cachedSettings && Date.now() < cachedSettings.expiresAt) {
+		return cachedSettings.value;
+	}
+
 	const { data, error } = await supabase
 		.from('business_settings')
 		.select(
-			'id, business_name, address, phone, tax_id, ticket_footer, ticket_width, tax_enabled, default_tax_rate, updated_at'
+			'id, business_name, address, phone, tax_id, ticket_footer, ticket_width, tax_enabled, default_tax_rate, timezone, page_size, updated_at'
 		)
 		.eq('id', 1)
 		.maybeSingle();
@@ -43,8 +62,10 @@ export async function getBusinessSettings(
 	const rawTaxRate = Number(data.default_tax_rate);
 	const defaultTaxRate =
 		Number.isFinite(rawTaxRate) && rawTaxRate >= 0 && rawTaxRate <= 100 ? rawTaxRate : 16;
+	const timezone = isValidTimeZone(data.timezone) ? data.timezone.trim() : getAppTimeZone();
+	const pageSize = getPageSize(data.page_size, getPageSize());
 
-	return {
+	const resolved: BusinessSettings = {
 		id: 1,
 		business_name: data.business_name?.trim() || 'Kaja+',
 		address: data.address ?? null,
@@ -54,6 +75,15 @@ export async function getBusinessSettings(
 		ticket_width: data.ticket_width === '58mm' ? '58mm' : '80mm',
 		tax_enabled: Boolean(data.tax_enabled),
 		default_tax_rate: defaultTaxRate,
+		timezone,
+		page_size: pageSize,
 		updated_at: data.updated_at ?? null,
 	};
+
+	cachedSettings = {
+		value: resolved,
+		expiresAt: Date.now() + SETTINGS_TTL_MS,
+	};
+
+	return resolved;
 }

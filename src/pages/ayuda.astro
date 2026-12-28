@@ -1,0 +1,627 @@
+---
+import AppLayout from '../layouts/AppLayout.astro';
+import { getRoleLabel, type AppRole } from '../lib/auth';
+import { getRoleBadgeClass } from '../lib/format';
+
+const user = Astro.locals.user;
+const profile = Astro.locals.profile;
+
+if (!user) {
+	return Astro.redirect('/login', 302);
+}
+
+const currentRole = (profile?.role ?? 'cajero') as AppRole;
+const currentRoleLabel = getRoleLabel(currentRole);
+
+interface GuideStep {
+	title: string;
+	href?: string;
+	hrefLabel?: string;
+	allowedRoles?: AppRole[];
+	steps: string[];
+	tip?: string;
+}
+
+interface RoleGuide {
+	role: AppRole;
+	label: string;
+	summary: string;
+	guides: GuideStep[];
+}
+
+const ROLE_GUIDES: RoleGuide[] = [
+	{
+		role: 'cajero',
+		label: 'Cajero',
+		summary: 'Operación diaria de caja, cobro en Punto de Venta, tickets, clientes y entregas.',
+		guides: [
+			{
+				title: '1. Abrir tu turno de caja',
+				href: '/caja',
+				hrefLabel: 'Ir a Cortes de Caja',
+				allowedRoles: ['admin', 'cajero'],
+				steps: [
+					'Al entrar al Punto de Venta (/pos), si no tienes caja abierta verás un aviso con el botón "Abrir caja ahora" (o entra directo a Cortes de Caja).',
+					'Ingresa el fondo inicial en efectivo ($0.00 o mayor) y confirma.',
+					'Solo puedes tener una caja abierta a la vez; tus ventas en efectivo se vincularán automáticamente a ese turno.',
+				],
+			},
+			{
+				title: '2. Cobrar una venta en el Punto de Venta',
+				href: '/pos',
+				hrefLabel: 'Abrir Punto de Venta',
+				allowedRoles: ['admin', 'cajero'],
+				steps: [
+					'Agrega productos haciendo clic en las tarjetas, filtrando por categoría o buscando por nombre, SKU o lector de código de barras + Enter (atajo F2).',
+					'Opcionalmente selecciona un Cliente registrado o aplica un descuento en pesos ($) o porcentaje (%).',
+					'Si necesitas atender a otra persona, presiona Pausar (F9) para guardar la venta en "En espera".',
+					'Presiona Cobrar (F8) y elige Efectivo, Tarjeta, Transferencia o Mixto (al menos 2 métodos). Tarjeta y Transferencia requieren referencia o autorización.',
+					'Al confirmar, puedes Imprimir ticket (58 mm u 80 mm), Crear entrega a domicilio (copia los artículos automáticamente) o iniciar una Nueva venta.',
+				],
+				tip: 'Los productos sin existencia aparecen deshabilitados para evitar ventas sin stock.',
+			},
+			{
+				title: '3. Movimientos de efectivo y corte de caja',
+				href: '/caja',
+				hrefLabel: 'Ir a Cortes de Caja',
+				allowedRoles: ['admin', 'cajero'],
+				steps: [
+					'Durante tu turno puedes registrar Ingresos (cambio extra) o Retiros (pagos o cortes parciales) con monto y motivo obligatorio.',
+					'Al finalizar tu turno, cuenta el efectivo físico, ingresa el monto contado y cierra la caja.',
+					'El sistema calcula automáticamente el esperado (Fondo + Ventas en efectivo + Ingresos − Retiros) y la diferencia.',
+				],
+			},
+			{
+				title: '4. Reimprimir tickets, clientes y entregas',
+				href: '/ventas',
+				hrefLabel: 'Ver historial de Ventas',
+				allowedRoles: ['admin', 'cajero'],
+				steps: [
+					'En Ventas (/ventas) filtra por fecha, método, estado o folio para consultar detalles y reimprimir tickets.',
+					'En Clientes (/clientes) registra nuevos clientes, revisa su historial de compras/entregas y exporta CSV.',
+					'En Entregas (/entregas) crea pedidos a domicilio y convierte en venta aquellas entregas que aún no se han cobrado.',
+				],
+			},
+		],
+	},
+	{
+		role: 'almacen',
+		label: 'Almacén',
+		summary: 'Control de catálogo, existencias, movimientos de stock, proveedores, compras y asignación de entregas.',
+		guides: [
+			{
+				title: '1. Gestionar categorías y productos',
+				href: '/productos',
+				hrefLabel: 'Ir a Productos',
+				allowedRoles: ['admin', 'almacen'],
+				steps: [
+					'Organiza tus líneas de productos desde Categorías (/categorias) antes o durante la carga del catálogo.',
+					'En Productos (/productos) captura nombre, SKU/código de barras (únicos), unidad (pza, kg, lt, caja o paq), precio de costo, precio de venta, tasa de IVA opcional, stock inicial y stock mínimo.',
+					'Usa la baja lógica (desactivar/reactivar) en lugar de borrar productos para conservar el historial.',
+				],
+				tip: 'Solo las unidades kg y lt permiten decimales (hasta 3). pza, caja y paq solo aceptan cantidades enteras.',
+			},
+			{
+				title: '2. Registrar movimientos de inventario',
+				href: '/inventario',
+				hrefLabel: 'Ir a Inventario',
+				allowedRoles: ['admin', 'almacen', 'cajero'],
+				steps: [
+					'El stock de productos existentes nunca se edita directamente en /productos; todos los cambios pasan por Inventario o Compras.',
+					'Registra Entradas, Salidas, Ajustes o Mermas indicando la cantidad y el motivo obligatorio.',
+					'Revisa la alerta de Stock bajo (existencia ≤ mínimo) desde el Panel principal o Inventario para reabastecer a tiempo.',
+				],
+			},
+			{
+				title: '3. Proveedores y Compras / Recepciones',
+				href: '/compras',
+				hrefLabel: 'Ir a Compras',
+				allowedRoles: ['admin', 'almacen'],
+				steps: [
+					'Registra tus proveedores en Proveedores (/proveedores) con contacto, teléfono, correo, RFC y dirección.',
+					'En Compras (/compras) crea una recepción seleccionando proveedor, referencia de factura y partidas con cantidad y costo unitario.',
+					'Mantén activa la opción de actualizar costo si quieres reflejar el nuevo costo en el catálogo. Al guardar, el stock se suma automáticamente.',
+				],
+			},
+			{
+				title: '4. Asignar y coordinar entregas',
+				href: '/entregas',
+				hrefLabel: 'Ir a Entregas',
+				allowedRoles: ['admin', 'almacen', 'cajero', 'repartidor'],
+				steps: [
+					'Crea entregas manuales o vinculadas a ventas completadas.',
+					'Asigna o reasigna un repartidor activo y edita notas o artículos mientras el pedido siga en estado Pendiente o En camino.',
+				],
+			},
+		],
+	},
+	{
+		role: 'repartidor',
+		label: 'Repartidor',
+		summary: 'Consulta de pedidos asignados, contacto rápido con clientes y actualización de entregas en ruta.',
+		guides: [
+			{
+				title: '1. Revisar tus entregas asignadas',
+				href: '/entregas',
+				hrefLabel: 'Ver mis entregas',
+				allowedRoles: ['admin', 'cajero', 'almacen', 'repartidor'],
+				steps: [
+					'En tu Panel principal verás cuántas entregas activas tienes asignadas.',
+					'Al entrar a Entregas (/entregas) solo aparecerán los pedidos asignados a tu usuario.',
+					'Abre cada pedido para ver dirección, referencias, lista de productos y accesos rápidos para llamar o enviar WhatsApp al cliente.',
+				],
+			},
+			{
+				title: '2. Actualizar el estado del pedido',
+				href: '/entregas',
+				hrefLabel: 'Ir a Entregas',
+				allowedRoles: ['admin', 'cajero', 'almacen', 'repartidor'],
+				steps: [
+					'Al salir a entregar, cambia el estado de Pendiente a En camino.',
+					'Cuando entregues el pedido al cliente, cámbialo de En camino a Entregado.',
+					'Una vez marcada como Entregado o Cancelado, la entrega queda cerrada y no se puede volver a editar.',
+				],
+				tip: 'También puedes consultar Productos y Categorías en modo solo lectura si necesitas verificar algún artículo.',
+			},
+		],
+	},
+	{
+		role: 'admin',
+		label: 'Administrador',
+		summary: 'Control total del sistema: cancelaciones, devoluciones, reportes CSV, usuarios, configuración y auditoría.',
+		guides: [
+			{
+				title: '1. Cancelaciones y devoluciones de ventas',
+				href: '/ventas',
+				hrefLabel: 'Ir a Ventas',
+				allowedRoles: ['admin', 'cajero'],
+				steps: [
+					'En Ventas (/ventas) puedes cancelar ventas completadas ingresando un motivo obligatorio (máx. 300 caracteres); el stock se devuelve y se audita.',
+					'Para devoluciones totales o parciales, elige las partidas y cantidades, el método de reembolso (efectivo, tarjeta o transferencia) y el motivo obligatorio.',
+				],
+			},
+			{
+				title: '2. Reportes ejecutivos y exportaciones CSV',
+				href: '/reportes',
+				hrefLabel: 'Ir a Reportes',
+				allowedRoles: ['admin'],
+				steps: [
+					'Filtra cualquier periodo de fechas (por defecto últimos 30 días) para analizar ingresos, ticket promedio, utilidad estimada, margen bruto, IVA desglosado, ventas por método, cajeros, top 20 productos, valuación de inventario y mermas.',
+					'Descarga en un clic los CSV de Ventas, Movimientos de inventario y Cortes de caja.',
+				],
+			},
+			{
+				title: '3. Gestión de usuarios y roles',
+				href: '/admin/usuarios',
+				hrefLabel: 'Ir a Usuarios',
+				allowedRoles: ['admin'],
+				steps: [
+					'Crea cuentas con correo, alias de usuario opcional (3–30 caracteres a-z, 0-9, ., _, -), nombre completo, rol y contraseña temporal (mínimo 6 caracteres).',
+					'Edita roles, restablece contraseñas o desactiva/reactiva cuentas mediante baja lógica (bloquea el acceso sin borrar historial).',
+				],
+				tip: 'Por auto-protección, un administrador no puede quitarse su propio rol ni desactivar su propia cuenta.',
+			},
+			{
+				title: '4. Configuración del negocio y Auditoría',
+				href: '/admin/configuracion',
+				hrefLabel: 'Ir a Configuración',
+				allowedRoles: ['admin'],
+				steps: [
+					'En Configuración (/admin/configuracion) define nombre del negocio, teléfono, RFC, dirección, ancho de ticket (80 mm o 58 mm), pie del ticket, IVA incluido, zona horaria y registros por página (5–200).',
+					'En Auditoría (/admin/auditoria) consulta quién realizó cambios en usuarios, productos, ventas, devoluciones, compras y configuración.',
+				],
+			},
+		],
+	},
+];
+
+interface FaqItem {
+	question: string;
+	answer: string;
+	tags: string;
+}
+
+const FAQ_ITEMS: FaqItem[] = [
+	{
+		question: '¿Cómo cambio mi contraseña o cierro otras sesiones?',
+		answer:
+			'Haz clic en tu nombre en la parte inferior del menú lateral para abrir Mi perfil (/perfil). Ingresa tu contraseña actual y la nueva (mínimo 6 caracteres). Al guardarla, Kaja+ cerrará automáticamente las demás sesiones abiertas en otros dispositivos.',
+		tags: 'perfil contraseña clave sesion seguridad',
+	},
+	{
+		question: '¿Por qué no puedo editar el stock directamente en Productos?',
+		answer:
+			'Para mantener trazabilidad completa de quién y por qué modificó las existencias, el stock solo se actualiza registrando un movimiento en Inventario (/inventario) o una recepción en Compras (/compras).',
+		tags: 'stock inventario productos editar existencia',
+	},
+	{
+		question: 'El sistema dice que una unidad solo admite cantidades enteras',
+		answer:
+			'Únicamente las unidades kg y lt permiten cantidades con decimales (hasta 3). Las unidades pza, caja y paq requieren números enteros. Para cambiar un producto a una unidad entera, su stock actual no debe tener decimales.',
+		tags: 'decimales unidad kg lt pza caja paq entero',
+	},
+	{
+		question: 'No me deja confirmar una venta con Tarjeta, Transferencia o Pago Mixto',
+		answer:
+			'Los pagos con Tarjeta o Transferencia (ya sean únicos o dentro de un pago Mixto) exigen capturar la referencia o código de autorización. Además, el pago Mixto requiere al menos 2 métodos con monto mayor a $0.',
+		tags: 'pos cobro tarjeta transferencia mixto referencia autorizacion',
+	},
+	{
+		question: 'Aparece "Ya tienes una caja abierta. Ciérrala antes de abrir otra"',
+		answer:
+			'Cada usuario solo puede tener un turno de caja abierto a la vez. Ve a Cortes de Caja (/caja), verifica tu turno activo y realiza el cierre contando el efectivo físico antes de abrir un nuevo turno.',
+		tags: 'caja abierta turno corte cierre efectivo',
+	},
+	{
+		question: '¿Por qué no puedo modificar el estado o los productos de una entrega?',
+		answer:
+			'Las entregas en estado Entregado o Cancelado son definitivas. Además, los repartidores solo pueden avanzar sus entregas asignadas en el orden Pendiente → En camino → Entregado; la asignación de repartidores y edición de artículos corresponden a Administrador y Almacén.',
+		tags: 'entregas repartidor estado pendiente en camino entregado cancelado',
+	},
+	{
+		question: 'Aparece "Tu cuenta está desactivada" o "Demasiados intentos" al iniciar sesión',
+		answer:
+			'Si tu cuenta está desactivada, pide al Administrador que la reactive desde /admin/usuarios. Si excediste el número de intentos fallidos, espera unos minutos antes de reintentar o solicita un restablecimiento de contraseña.',
+		tags: 'login acceso bloqueado desactivada intentos',
+	},
+	{
+		question: '¿Por qué no veo precios de costo ni los módulos de Reportes o Usuarios?',
+		answer:
+			'Los permisos dependen del rol asignado: los precios de costo solo son visibles para Administrador y Almacén, mientras que Reportes, Usuarios, Configuración y Auditoría son exclusivos de Administrador.',
+		tags: 'permisos rol costo reportes usuarios administracion',
+	},
+];
+
+const SHORTCUTS = [
+	{ key: 'F2', label: 'Enfocar buscador / lector de código de barras en POS' },
+	{ key: 'F8', label: 'Abrir modal de cobro en POS' },
+	{ key: 'F9', label: 'Pausar venta actual (enviar a Ventas en espera)' },
+	{ key: 'Enter', label: 'Agregar producto al escanear código de barras en el buscador' },
+	{ key: 'Esc', label: 'Cerrar menú lateral en móvil o modales activos' },
+];
+
+const canAccess = (allowedRoles?: AppRole[]) =>
+	!allowedRoles || allowedRoles.includes(currentRole);
+---
+
+<AppLayout title="Kaja+ | Manual de Usuario y Ayuda" pageTitle="Ayuda y manual de usuario">
+	<!-- Hero de bienvenida -->
+	<section class="relative mb-6 overflow-hidden rounded-2xl bg-linear-to-br from-kaja-primary via-kaja-primary-light to-kaja-primary-dark p-6 text-white shadow-lg/15 sm:p-8">
+		<div
+			class="pointer-events-none absolute -right-20 -top-24 h-72 w-72 rounded-full bg-radial from-kaja-accent/35 via-kaja-accent/10 to-transparent"
+			aria-hidden="true"
+		></div>
+
+		<div class="relative flex flex-col justify-between gap-5 lg:flex-row lg:items-end">
+			<div class="max-w-2xl">
+				<div class="flex flex-wrap items-center gap-2 text-xs">
+					<span class="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 font-semibold text-white backdrop-blur-xs inset-ring-1 inset-ring-white/20">
+						<span class="h-1.5 w-1.5 rounded-full bg-kaja-accent"></span>
+						Tu rol: {currentRoleLabel}
+					</span>
+					<span class="text-blue-100/90">Guía interactiva paso a paso</span>
+				</div>
+				<h1 class="mt-3 text-2xl font-bold tracking-tight sm:text-3xl">
+					Manual de usuario de Kaja+
+				</h1>
+				<p class="mt-1.5 text-sm text-blue-100/90 sm:text-base">
+					Aprende cómo operar cada módulo según tu rol, revisa atajos de teclado y resuelve dudas frecuentes.
+				</p>
+			</div>
+
+			<!-- Buscador rápido -->
+			<div class="w-full max-w-md">
+				<label for="help-search" class="sr-only">Buscar en el manual</label>
+				<div class="relative">
+					<svg
+						class="pointer-events-none absolute left-3.5 top-1/2 h-4.5 w-4.5 -translate-y-1/2 text-slate-400"
+						fill="none"
+						viewBox="0 0 24 24"
+						stroke="currentColor"
+						stroke-width="2"
+					>
+						<path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35m1.85-5.15a7 7 0 11-14 0 7 7 0 0114 0z" />
+					</svg>
+					<input
+						type="search"
+						id="help-search"
+						autocomplete="off"
+						placeholder="Buscar tema, paso o error (ej. corte, IVA, mixto)..."
+						class="w-full rounded-xl border border-white/20 bg-white/95 py-2.5 pl-10 pr-4 text-sm text-slate-900 placeholder:text-slate-500 shadow-xs focus:border-kaja-accent focus:bg-white focus:outline-none focus:ring-2 focus:ring-kaja-accent/40"
+					/>
+				</div>
+			</div>
+		</div>
+	</section>
+
+	<!-- Pestañas por rol -->
+	<section class="mb-6" aria-labelledby="role-guides-heading">
+		<div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+			<div>
+				<h2 id="role-guides-heading" class="text-lg font-bold text-slate-900 dark:text-white">
+					Guías paso a paso por rol
+				</h2>
+				<p class="text-xs text-slate-500 dark:text-slate-400">
+					Mostramos primero la guía de tu rol actual; puedes cambiar de pestaña para consultar otros perfiles.
+				</p>
+			</div>
+
+			<div
+				id="role-tabs"
+				role="tablist"
+				aria-label="Seleccionar guía por rol"
+				class="flex flex-wrap gap-1.5 rounded-xl border border-slate-200 bg-white p-1 shadow-xs dark:border-slate-800 dark:bg-slate-900"
+			>
+				{ROLE_GUIDES.map((rg) => {
+					const isCurrent = rg.role === currentRole;
+					return (
+						<button
+							type="button"
+							role="tab"
+							data-role-tab={rg.role}
+							aria-selected={isCurrent ? 'true' : 'false'}
+							class={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+								isCurrent
+									? 'bg-kaja-primary text-white shadow-xs'
+									: 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white'
+							}`}
+						>
+							<span>{rg.label}</span>
+							{isCurrent && (
+								<span class="rounded bg-white/20 px-1.5 py-0.2 text-[10px] font-bold">
+									Tu rol
+								</span>
+							)}
+						</button>
+					);
+				})}
+			</div>
+		</div>
+
+		<!-- Paneles de cada rol -->
+		{ROLE_GUIDES.map((rg) => {
+			const isCurrent = rg.role === currentRole;
+			return (
+				<div
+					data-role-panel={rg.role}
+					class={isCurrent ? 'space-y-4' : 'hidden space-y-4'}
+				>
+					<div class="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white px-5 py-3.5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+						<div class="flex items-center gap-2.5">
+							<span class={`inline-flex rounded-full border px-2.5 py-0.5 text-xs font-semibold ${getRoleBadgeClass(rg.role)}`}>
+								{rg.label}
+							</span>
+							<p class="text-sm text-slate-600 dark:text-slate-300">{rg.summary}</p>
+						</div>
+					</div>
+
+					<div class="grid gap-4 md:grid-cols-2">
+						{rg.guides.map((guide) => {
+							const searchBlob = `${rg.label} ${guide.title} ${guide.steps.join(' ')} ${guide.tip ?? ''}`.toLowerCase();
+							const showLink = Boolean(guide.href && canAccess(guide.allowedRoles));
+							return (
+								<article
+									data-searchable
+									data-search-text={searchBlob}
+									class="flex flex-col justify-between rounded-2xl border border-slate-200/90 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900"
+								>
+									<div>
+										<div class="flex items-start justify-between gap-3">
+											<h3 class="text-base font-bold text-slate-900 dark:text-white">
+												{guide.title}
+											</h3>
+											{showLink && guide.href && (
+												<a
+													href={guide.href}
+													class="shrink-0 rounded-lg border border-kaja-primary/25 bg-kaja-primary/5 px-2.5 py-1 text-xs font-semibold text-kaja-primary transition hover:border-kaja-primary hover:bg-kaja-primary hover:text-white dark:border-blue-400/30 dark:bg-blue-500/10 dark:text-blue-300 dark:hover:bg-blue-500 dark:hover:text-white"
+												>
+													{guide.hrefLabel ?? 'Abrir'} &rarr;
+												</a>
+											)}
+										</div>
+
+										<ol class="mt-3.5 space-y-2 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+											{guide.steps.map((step, idx) => (
+												<li class="flex items-start gap-2.5">
+													<span class="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-slate-100 text-[11px] font-bold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+														{idx + 1}
+													</span>
+													<span>{step}</span>
+												</li>
+											))}
+										</ol>
+									</div>
+
+									{guide.tip && (
+										<div class="mt-4 rounded-xl border border-amber-200/80 bg-amber-50/80 px-3.5 py-2.5 text-xs font-medium text-amber-950 dark:border-amber-500/30 dark:bg-amber-950/40 dark:text-amber-200">
+											<strong class="font-semibold">Consejo:</strong> {guide.tip}
+										</div>
+									)}
+								</article>
+							);
+						})}
+					</div>
+				</div>
+			);
+		})}
+	</section>
+
+	<!-- Atajos y Cuenta -->
+	<div class="mb-6 grid gap-6 lg:grid-cols-5">
+		<section class="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900 lg:col-span-3">
+			<h2 class="text-base font-bold text-slate-900 dark:text-white">
+				Atajos de teclado y consejos rápidos
+			</h2>
+			<p class="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+				Agiliza la atención en mostrador con los atajos del Punto de Venta.
+			</p>
+
+			<ul class="mt-4 divide-y divide-slate-100 dark:divide-slate-800">
+				{SHORTCUTS.map((sc) => (
+					<li
+						data-searchable
+						data-search-text={`atajo teclado ${sc.key} ${sc.label}`.toLowerCase()}
+						class="flex items-center justify-between gap-4 py-2.5 text-sm"
+					>
+						<span class="text-slate-700 dark:text-slate-300">{sc.label}</span>
+						<kbd class="shrink-0 rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1 font-mono text-xs font-bold text-slate-800 shadow-2xs dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
+							{sc.key}
+						</kbd>
+					</li>
+				))}
+			</ul>
+		</section>
+
+		<section class="flex flex-col justify-between rounded-2xl border border-slate-200/90 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900 lg:col-span-2">
+			<div>
+				<h2 class="text-base font-bold text-slate-900 dark:text-white">
+					Tu cuenta y seguridad
+				</h2>
+				<ul class="mt-3 space-y-2.5 text-sm text-slate-600 dark:text-slate-300">
+					<li class="flex items-start gap-2">
+						<span class="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-kaja-primary"></span>
+						<span>Puedes iniciar sesión con tu <strong>usuario (alias)</strong> o con tu <strong>correo electrónico</strong>.</span>
+					</li>
+					<li class="flex items-start gap-2">
+						<span class="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-kaja-accent"></span>
+						<span>Al cambiar tu contraseña en <strong>Mi perfil</strong> se cierran automáticamente las sesiones en otros dispositivos.</span>
+					</li>
+					<li class="flex items-start gap-2">
+						<span class="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500"></span>
+						<span>Usa el interruptor superior para alternar entre <strong>modo claro y oscuro</strong>.</span>
+					</li>
+				</ul>
+			</div>
+
+			<div class="mt-5 pt-4 border-t border-slate-100 dark:border-slate-800">
+				<a
+					href="/perfil"
+					class="inline-flex items-center gap-2 rounded-xl bg-kaja-primary px-4 py-2 text-xs font-semibold text-white transition hover:bg-kaja-primary-light"
+				>
+					Ir a Mi perfil &rarr;
+				</a>
+			</div>
+		</section>
+	</div>
+
+	<!-- Preguntas frecuentes y solución de problemas -->
+	<section class="rounded-2xl border border-slate-200/90 bg-white p-6 shadow-xs dark:border-slate-800 dark:bg-slate-900" aria-labelledby="faq-heading">
+		<div class="mb-4">
+			<h2 id="faq-heading" class="text-lg font-bold text-slate-900 dark:text-white">
+				Preguntas frecuentes y solución de problemas
+			</h2>
+			<p class="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+				Respuestas rápidas a los avisos y situaciones más comunes del sistema.
+			</p>
+		</div>
+
+		<div id="faq-list" class="divide-y divide-slate-100 dark:divide-slate-800">
+			{FAQ_ITEMS.map((item) => (
+				<details
+					data-searchable
+					data-search-text={`${item.question} ${item.answer} ${item.tags}`.toLowerCase()}
+					class="group py-3.5 first:pt-1 last:pb-1"
+				>
+					<summary class="flex cursor-pointer list-none items-center justify-between gap-4 text-sm font-semibold text-slate-900 transition hover:text-kaja-primary dark:text-slate-100 dark:hover:text-blue-300">
+						<span>{item.question}</span>
+						<svg
+							class="h-4.5 w-4.5 shrink-0 text-slate-400 transition-transform duration-200 group-open:rotate-180"
+							fill="none"
+							viewBox="0 0 24 24"
+							stroke="currentColor"
+							stroke-width="2"
+						>
+							<path stroke-linecap="round" stroke-linejoin="round" d="M19.5 8.25l-7.5 7.5-7.5-7.5" />
+						</svg>
+					</summary>
+					<p class="mt-2.5 pr-6 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+						{item.answer}
+					</p>
+				</details>
+			))}
+		</div>
+
+		<p id="help-search-empty" class="hidden py-6 text-center text-sm text-slate-500 dark:text-slate-400">
+			No se encontraron resultados para tu búsqueda. Intenta con otras palabras clave.
+		</p>
+	</section>
+
+	<script>
+		const tabs = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-role-tab]'));
+		const panels = Array.from(document.querySelectorAll<HTMLElement>('[data-role-panel]'));
+		const searchInput = document.getElementById('help-search') as HTMLInputElement | null;
+		const emptyMsg = document.getElementById('help-search-empty');
+		const searchableItems = Array.from(document.querySelectorAll<HTMLElement>('[data-searchable]'));
+
+		let activeRole =
+			tabs.find((t) => t.getAttribute('aria-selected') === 'true')?.dataset.roleTab ?? 'cajero';
+
+		function setActiveRole(role: string) {
+			activeRole = role;
+			for (const tab of tabs) {
+				const selected = tab.dataset.roleTab === role;
+				tab.setAttribute('aria-selected', selected ? 'true' : 'false');
+				tab.classList.toggle('bg-kaja-primary', selected);
+				tab.classList.toggle('text-white', selected);
+				tab.classList.toggle('shadow-xs', selected);
+				tab.classList.toggle('text-slate-600', !selected);
+				tab.classList.toggle('hover:bg-slate-100', !selected);
+				tab.classList.toggle('hover:text-slate-900', !selected);
+				tab.classList.toggle('dark:text-slate-300', !selected);
+				tab.classList.toggle('dark:hover:bg-slate-800', !selected);
+				tab.classList.toggle('dark:hover:text-white', !selected);
+			}
+			applyView();
+		}
+
+		function applyView() {
+			const query = (searchInput?.value ?? '').trim().toLowerCase();
+			const isSearching = query.length > 0;
+
+			// Al buscar, mostramos todos los paneles de roles para encontrar coincidencias en cualquiera
+			for (const panel of panels) {
+				if (isSearching) {
+					panel.classList.remove('hidden');
+				} else {
+					panel.classList.toggle('hidden', panel.dataset.rolePanel !== activeRole);
+				}
+			}
+
+			let visibleMatches = 0;
+			for (const item of searchableItems) {
+				const haystack = item.dataset.searchText ?? '';
+				const matches = !isSearching || haystack.includes(query);
+				item.classList.toggle('hidden', !matches);
+				if (matches) {
+					visibleMatches++;
+					if (isSearching && item.tagName === 'DETAILS') {
+						(item as HTMLDetailsElement).open = true;
+					}
+				} else if (item.tagName === 'DETAILS') {
+					(item as HTMLDetailsElement).open = false;
+				}
+			}
+
+			// Ocultar paneles de rol sin tarjetas coincidentes durante una búsqueda
+			if (isSearching) {
+				for (const panel of panels) {
+					const hasMatch = Array.from(panel.querySelectorAll<HTMLElement>('[data-searchable]')).some(
+						(el) => !el.classList.contains('hidden')
+					);
+					panel.classList.toggle('hidden', !hasMatch);
+				}
+			}
+
+			emptyMsg?.classList.toggle('hidden', !isSearching || visibleMatches > 0);
+		}
+
+		for (const tab of tabs) {
+			tab.addEventListener('click', () => {
+				const role = tab.dataset.roleTab;
+				if (role) setActiveRole(role);
+			});
+		}
+
+		searchInput?.addEventListener('input', applyView);
+	</script>
+</AppLayout>

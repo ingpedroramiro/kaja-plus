@@ -764,9 +764,11 @@ const closedRegisters = registers.filter(
 			new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' }).format(n);
 		const fmtCutDate = (iso?: string | null) =>
 			iso
-				? new Intl.DateTimeFormat('es-MX', { dateStyle: 'short', timeStyle: 'short' }).format(
-						new Date(iso)
-					)
+				? new Intl.DateTimeFormat('es-MX', {
+						dateStyle: 'short',
+						timeStyle: 'short',
+						...(biz.timezone ? { timeZone: biz.timezone } : {}),
+					}).format(new Date(iso))
 				: 'N/D';
 
 		function printCut(cut: {

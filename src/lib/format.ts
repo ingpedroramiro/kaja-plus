@@ -2,12 +2,41 @@ import type { AppRole } from './auth';
 
 const DEFAULT_APP_TIMEZONE = 'America/Mexico_City';
 
+export const COMMON_TIMEZONES: ReadonlyArray<{ value: string; label: string }> = [
+	{ value: 'America/Mexico_City', label: 'Ciudad de México / Centro (UTC-6)' },
+	{ value: 'America/Monterrey', label: 'Monterrey / Noreste (UTC-6)' },
+	{ value: 'America/Cancun', label: 'Cancún / Sureste (UTC-5)' },
+	{ value: 'America/Mazatlan', label: 'Mazatlán / Pacífico (UTC-7)' },
+	{ value: 'America/Chihuahua', label: 'Chihuahua (UTC-6)' },
+	{ value: 'America/Hermosillo', label: 'Hermosillo / Sonora (UTC-7)' },
+	{ value: 'America/Tijuana', label: 'Tijuana / Noroeste (UTC-8 / UTC-7)' },
+	{ value: 'America/Bogota', label: 'Bogotá / Colombia (UTC-5)' },
+	{ value: 'America/Lima', label: 'Lima / Perú (UTC-5)' },
+	{ value: 'America/Santiago', label: 'Santiago / Chile' },
+	{ value: 'America/Argentina/Buenos_Aires', label: 'Buenos Aires / Argentina (UTC-3)' },
+	{ value: 'America/New_York', label: 'Nueva York / Este EE. UU.' },
+	{ value: 'America/Los_Angeles', label: 'Los Ángeles / Pacífico EE. UU.' },
+	{ value: 'UTC', label: 'UTC (Tiempo Universal Coordinado)' },
+];
+
+export function isValidTimeZone(value?: string | null): value is string {
+	if (!value || typeof value !== 'string') return false;
+	const trimmed = value.trim();
+	if (!trimmed || trimmed.length > 64) return false;
+	try {
+		new Intl.DateTimeFormat('es-MX', { timeZone: trimmed }).format(new Date());
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 export function getAppTimeZone(): string {
 	const envTz =
 		typeof process !== 'undefined' && process.env?.APP_TIMEZONE
 			? process.env.APP_TIMEZONE.trim()
 			: '';
-	return envTz || DEFAULT_APP_TIMEZONE;
+	return isValidTimeZone(envTz) ? envTz : DEFAULT_APP_TIMEZONE;
 }
 
 export function getDateStringInTimeZone(date = new Date(), timeZone = getAppTimeZone()): string {

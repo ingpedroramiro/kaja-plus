@@ -4,6 +4,7 @@ import { isLowStock } from '../../lib/catalog';
 import { buildCsvResponse } from '../../lib/csv';
 import { getDateStringInTimeZone } from '../../lib/format';
 import { requireRole } from '../../lib/http';
+import { getBusinessSettings } from '../../lib/settings';
 
 interface ProductCsvRow {
 	sku: string | null;
@@ -67,6 +68,7 @@ export const GET: APIRoute = async ({ locals }) => {
 		return base;
 	});
 
-	const dateTag = getDateStringInTimeZone();
+	const { timezone } = await getBusinessSettings(locals.supabase);
+	const dateTag = getDateStringInTimeZone(new Date(), timezone);
 	return buildCsvResponse(headers, rows, `kaja-productos-${dateTag}.csv`);
 };

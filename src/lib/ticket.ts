@@ -7,6 +7,7 @@ export interface TicketBusinessSettings {
 	phone?: string | null;
 	tax_id?: string | null;
 	ticket_footer?: string | null;
+	timezone?: string | null;
 }
 
 export interface TicketSaleItem {
@@ -47,14 +48,22 @@ const fmtMoney = (n: number) =>
 
 const fmtQty = (n: number) => String(Math.round((Number.isFinite(n) ? n : 0) * 1000) / 1000);
 
-const fmtDate = (iso?: string | null) => {
+const fmtDate = (iso?: string | null, timeZone?: string | null) => {
 	if (!iso) return 'N/D';
 	const d = new Date(iso);
 	if (Number.isNaN(d.getTime())) return 'N/D';
-	return new Intl.DateTimeFormat('es-MX', {
-		dateStyle: 'short',
-		timeStyle: 'short',
-	}).format(d);
+	try {
+		return new Intl.DateTimeFormat('es-MX', {
+			dateStyle: 'short',
+			timeStyle: 'short',
+			...(timeZone ? { timeZone } : {}),
+		}).format(d);
+	} catch {
+		return new Intl.DateTimeFormat('es-MX', {
+			dateStyle: 'short',
+			timeStyle: 'short',
+		}).format(d);
+	}
 };
 
 const getMethodLabel = (method?: string | null) => {
@@ -104,7 +113,7 @@ export function buildSaleTicketHtml(params: {
 			${business.tax_id ? `<div style="font-size:10px;">RFC: ${escapeHtml(business.tax_id)}</div>` : ''}
 			${subtitle ? `<div style="margin-top:4px;">${escapeHtml(subtitle)}</div>` : ''}
 			<div style="margin-top:4px;">Folio #${escapeHtml(sale.folio ?? '')}</div>
-			<div>${fmtDate(sale.created_at)}</div>
+			<div>${fmtDate(sale.created_at, business.timezone)}</div>
 			<div>Atendió: ${escapeHtml(sale.cashier || 'Cajero')}</div>
 			${sale.customer_name ? `<div>Cliente: ${escapeHtml(sale.customer_name)}</div>` : ''}
 			${sale.status === 'cancelada' ? '<div style="font-weight:700;margin-top:4px;">*** CANCELADA ***</div>' : ''}

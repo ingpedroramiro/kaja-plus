@@ -2,6 +2,7 @@ import type { APIRoute } from 'astro';
 import { isManualMovementType, isValidQuantityForUnit } from '../../lib/catalog';
 import { getDateRangeBoundsIso } from '../../lib/format';
 import { isValidDateParam, json, mapPgErrorStatus, requireRole } from '../../lib/http';
+import { getBusinessSettings } from '../../lib/settings';
 
 const requireInventoryRead = (locals: App.Locals) =>
 	requireRole(locals, ['admin', 'almacen', 'cajero'], 'No tienes acceso al módulo de inventario.');
@@ -55,11 +56,14 @@ export const GET: APIRoute = async ({ url, locals }) => {
 		return json({ error: 'La fecha de inicio no puede ser posterior a la fecha de fin.' }, 400);
 	}
 
-	if (from) {
-		query = query.gte('created_at', getDateRangeBoundsIso(from).startIso);
-	}
-	if (to) {
-		query = query.lte('created_at', getDateRangeBoundsIso(to).endIso);
+	if (from || to) {
+		const { timezone } = await getBusinessSettings(locals.supabase);
+		if (from) {
+			query = query.gte('created_at', getDateRangeBoundsIso(from, timezone).startIso);
+		}
+		if (to) {
+			query = query.lte('created_at', getDateRangeBoundsIso(to, timezone).endIso);
+		}
 	}
 
 	const { data, error, count } = await query;

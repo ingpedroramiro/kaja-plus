@@ -42,10 +42,10 @@ export function isValidDateParam(value?: string | null): value is string {
 }
 
 export function getPageSize(raw?: string | number | null, fallback = 20): number {
-	const value =
-		raw !== undefined
-			? raw
-			: (typeof process !== 'undefined' ? process.env?.DEFAULT_PAGE_SIZE : undefined);
+	const hasExplicit = raw !== undefined && raw !== null && String(raw).trim() !== '';
+	const value = hasExplicit
+		? raw
+		: (typeof process !== 'undefined' ? process.env?.DEFAULT_PAGE_SIZE : undefined);
 	const parsed = Number(value);
 	if (!Number.isInteger(parsed) || parsed < 5 || parsed > 200) {
 		return fallback;

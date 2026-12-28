@@ -10,6 +10,7 @@ import {
 	type MovementType,
 } from '../lib/catalog';
 import { formatDateTime, getDateStringInTimeZone } from '../lib/format';
+import { getBusinessSettings } from '../lib/settings';
 
 const user = Astro.locals.user;
 const profile = Astro.locals.profile;
@@ -24,7 +25,7 @@ if (!canViewInventory(profile?.role)) {
 
 const canWrite = canManageCatalog(profile?.role);
 
-const [productsRes, categoriesRes, movementsRes] = await Promise.all([
+const [productsRes, categoriesRes, movementsRes, businessSettings] = await Promise.all([
 	Astro.locals.supabase
 		.from('products')
 		.select('id, name, sku, barcode, unit, stock, min_stock, is_active, category_id, categories(id, name)')
@@ -40,7 +41,9 @@ const [productsRes, categoriesRes, movementsRes] = await Promise.all([
 		)
 		.order('created_at', { ascending: false })
 		.limit(200),
+	getBusinessSettings(Astro.locals.supabase),
 ]);
+const appTimeZone = businessSettings.timezone;
 
 interface ProductRow {
 	id: string;
@@ -398,7 +401,7 @@ const hasError = Boolean(productsRes.error || movementsRes.error);
 					</thead>
 					<tbody class="divide-y divide-slate-100 bg-white">
 						{movements.map((m) => {
-							const dateKey = getDateStringInTimeZone(new Date(m.created_at));
+							const dateKey = getDateStringInTimeZone(new Date(m.created_at), appTimeZone);
 							const actor =
 								m.profiles?.full_name?.trim() ||
 								(m.profiles?.username ? `@${m.profiles.username}` : m.profiles?.email) ||
@@ -413,7 +416,7 @@ const hasError = Boolean(productsRes.error || movementsRes.error);
 									data-date={dateKey}
 								>
 									<td class="whitespace-nowrap px-5 py-3.5 text-xs tabular-nums text-slate-500">
-										{formatDateTime(m.created_at)}
+										{formatDateTime(m.created_at, appTimeZone)}
 									</td>
 									<td class="px-5 py-3.5 font-semibold text-slate-900">
 										{m.products?.name ?? 'Producto'}

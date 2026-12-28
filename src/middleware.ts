@@ -10,6 +10,7 @@ const STATIC_PREFIXES = ['/_astro/', '/logos/', '/favicon.'];
 
 const PROTECTED_PREFIXES = [
 	'/dashboard',
+	'/ayuda',
 	'/perfil',
 	'/admin',
 	'/categorias',

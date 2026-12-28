@@ -2,6 +2,7 @@ import type { APIRoute } from 'astro';
 import { buildCsvResponse } from '../../lib/csv';
 import { formatDateTime, getDateRangeBoundsIso } from '../../lib/format';
 import { isValidDateParam, json, requireAdmin, sanitizeFilenamePart } from '../../lib/http';
+import { getBusinessSettings } from '../../lib/settings';
 
 interface ProfileRef {
 	full_name?: string | null;
@@ -34,6 +35,8 @@ export const GET: APIRoute = async ({ url, locals }) => {
 	const safeFrom = from || null;
 	const safeTo = to || null;
 
+	const { timezone } = await getBusinessSettings(locals.supabase);
+
 	let query = locals.supabase
 		.from('cash_registers')
 		.select(
@@ -42,10 +45,10 @@ export const GET: APIRoute = async ({ url, locals }) => {
 		.order('opened_at', { ascending: false });
 
 	if (safeFrom) {
-		query = query.gte('opened_at', getDateRangeBoundsIso(safeFrom).startIso);
+		query = query.gte('opened_at', getDateRangeBoundsIso(safeFrom, timezone).startIso);
 	}
 	if (safeTo) {
-		query = query.lte('opened_at', getDateRangeBoundsIso(safeTo).endIso);
+		query = query.lte('opened_at', getDateRangeBoundsIso(safeTo, timezone).endIso);
 	}
 
 	const { data, error } = await query;
@@ -84,8 +87,8 @@ export const GET: APIRoute = async ({ url, locals }) => {
 		};
 
 		rows.push([
-			formatDateTime(rec.opened_at),
-			rec.closed_at ? formatDateTime(rec.closed_at) : '',
+			formatDateTime(rec.opened_at, timezone),
+			rec.closed_at ? formatDateTime(rec.closed_at, timezone) : '',
 			getProfileLabel(rec.opened_by_profile, 'Usuario'),
 			rec.closed_at ? getProfileLabel(rec.closed_by_profile, 'Usuario') : '',
 			Number(rec.opening_amount ?? 0).toFixed(2),

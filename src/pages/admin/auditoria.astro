@@ -2,7 +2,7 @@
 import AppLayout from '../../layouts/AppLayout.astro';
 import Pagination from '../../components/Pagination.astro';
 import { formatDateTime } from '../../lib/format';
-import { getPageSize } from '../../lib/http';
+import { getBusinessSettings } from '../../lib/settings';
 
 const user = Astro.locals.user;
 const profile = Astro.locals.profile;
@@ -42,7 +42,7 @@ const actionQuery = Astro.url.searchParams.get('action')?.trim() ?? '';
 
 const rawPage = Number(Astro.url.searchParams.get('page') ?? 1);
 const page = Number.isInteger(rawPage) && rawPage >= 1 ? rawPage : 1;
-const pageSize = getPageSize();
+const { page_size: pageSize } = await getBusinessSettings(Astro.locals.supabase);
 const fromIdx = (page - 1) * pageSize;
 const toIdx = fromIdx + pageSize - 1;
 

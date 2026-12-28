@@ -1,6 +1,7 @@
 import type { APIRoute } from 'astro';
 import { logAuditEvent } from '../../../lib/audit';
-import { getBusinessSettings } from '../../../lib/settings';
+import { getAppTimeZone, isValidTimeZone } from '../../../lib/format';
+import { getBusinessSettings, invalidateBusinessSettingsCache } from '../../../lib/settings';
 import { json, mapPgErrorStatus, PHONE_REGEX, requireAdmin } from '../../../lib/http';
 
 export const GET: APIRoute = async ({ locals }) => {
@@ -31,6 +32,16 @@ export const PATCH: APIRoute = async ({ request, locals }) => {
 		String(body.default_tax_rate).trim() === ''
 			? 16
 			: Number(body.default_tax_rate);
+	const rawTimezone =
+		body?.timezone !== undefined && body?.timezone !== null
+			? String(body.timezone).trim()
+			: getAppTimeZone();
+	const rawPageSize =
+		body?.page_size === undefined ||
+		body?.page_size === null ||
+		String(body.page_size).trim() === ''
+			? 20
+			: Number(body.page_size);
 
 	if (!businessName) {
 		return json({ error: 'El nombre del negocio es obligatorio.' }, 400);
@@ -40,6 +51,12 @@ export const PATCH: APIRoute = async ({ request, locals }) => {
 	}
 	if (!Number.isFinite(rawTaxRate) || rawTaxRate < 0 || rawTaxRate > 100) {
 		return json({ error: 'La tasa de IVA por defecto debe estar entre 0 y 100.' }, 400);
+	}
+	if (!isValidTimeZone(rawTimezone)) {
+		return json({ error: 'La zona horaria seleccionada no es válida.' }, 400);
+	}
+	if (!Number.isInteger(rawPageSize) || rawPageSize < 5 || rawPageSize > 200) {
+		return json({ error: 'Los registros por página deben ser un entero entre 5 y 200.' }, 400);
 	}
 	const defaultTaxRate = Math.round(rawTaxRate * 100) / 100;
 
@@ -56,13 +73,15 @@ export const PATCH: APIRoute = async ({ request, locals }) => {
 				ticket_width: ticketWidth,
 				tax_enabled: taxEnabled,
 				default_tax_rate: defaultTaxRate,
+				timezone: rawTimezone,
+				page_size: rawPageSize,
 				updated_by: locals.user!.id,
 				updated_at: new Date().toISOString(),
 			},
 			{ onConflict: 'id' }
 		)
 		.select(
-			'id, business_name, address, phone, tax_id, ticket_footer, ticket_width, tax_enabled, default_tax_rate, updated_at'
+			'id, business_name, address, phone, tax_id, ticket_footer, ticket_width, tax_enabled, default_tax_rate, timezone, page_size, updated_at'
 		)
 		.single();
 
@@ -79,6 +98,8 @@ export const PATCH: APIRoute = async ({ request, locals }) => {
 		);
 	}
 
+	invalidateBusinessSettingsCache();
+
 	await logAuditEvent(locals, {
 		action: 'settings.update',
 		entityType: 'business_settings',
@@ -88,6 +109,8 @@ export const PATCH: APIRoute = async ({ request, locals }) => {
 			tax_enabled: data.tax_enabled,
 			default_tax_rate: data.default_tax_rate,
 			ticket_width: data.ticket_width,
+			timezone: data.timezone,
+			page_size: data.page_size,
 		},
 	});
 

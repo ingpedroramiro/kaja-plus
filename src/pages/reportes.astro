@@ -8,8 +8,9 @@ import {
 	type MovementType,
 	type PaymentMethod,
 } from '../lib/catalog';
-import { getAppTimeZone, getDateRangeBoundsIso, getDateStringInTimeZone } from '../lib/format';
+import { getDateRangeBoundsIso, getDateStringInTimeZone } from '../lib/format';
 import { isValidDateParam } from '../lib/http';
+import { getBusinessSettings } from '../lib/settings';
 
 const user = Astro.locals.user;
 const profile = Astro.locals.profile;
@@ -18,10 +19,12 @@ if (!user || profile?.role !== 'admin') {
 	return Astro.redirect('/dashboard', 302);
 }
 
+const { timezone: appTimeZone } = await getBusinessSettings(Astro.locals.supabase);
+
 const now = new Date();
-const defaultTo = getDateStringInTimeZone(now);
+const defaultTo = getDateStringInTimeZone(now, appTimeZone);
 const thirtyDaysAgo = new Date(now.getTime() - 29 * 24 * 60 * 60 * 1000);
-const defaultFrom = getDateStringInTimeZone(thirtyDaysAgo);
+const defaultFrom = getDateStringInTimeZone(thirtyDaysAgo, appTimeZone);
 
 const fromParam = Astro.url.searchParams.get('from')?.trim();
 const toParam = Astro.url.searchParams.get('to')?.trim();
@@ -31,8 +34,8 @@ const dateRangeInverted = rawFrom > rawTo;
 const fromDate = dateRangeInverted ? rawTo : rawFrom;
 const toDate = dateRangeInverted ? rawFrom : rawTo;
 
-const { startIso } = getDateRangeBoundsIso(fromDate);
-const { endIso } = getDateRangeBoundsIso(toDate);
+const { startIso } = getDateRangeBoundsIso(fromDate, appTimeZone);
+const { endIso } = getDateRangeBoundsIso(toDate, appTimeZone);
 
 interface SalesReportSummary {
 	kpis: {
@@ -60,7 +63,7 @@ interface SalesReportSummary {
 const { data: rpcData, error } = await Astro.locals.supabase.rpc('get_sales_report_summary', {
 	p_start: startIso,
 	p_end: endIso,
-	p_tz: getAppTimeZone(),
+	p_tz: appTimeZone,
 });
 
 const summary = (rpcData ?? null) as SalesReportSummary | null;

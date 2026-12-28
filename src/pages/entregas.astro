@@ -6,7 +6,7 @@ import ConvertSaleModal from '../components/deliveries/ConvertSaleModal.astro';
 import { canUsePos } from '../lib/auth';
 import { formatCurrency } from '../lib/catalog';
 import { formatDateTime } from '../lib/format';
-import { getPageSize, safeJsonForScript, sanitizePhoneHref, sanitizeWhatsAppHref } from '../lib/http';
+import { safeJsonForScript, sanitizePhoneHref, sanitizeWhatsAppHref } from '../lib/http';
 import { getBusinessSettings } from '../lib/settings';
 
 const user = Astro.locals.user;
@@ -22,7 +22,8 @@ const canCreate = role === 'admin' || role === 'almacen' || role === 'cajero';
 const canAssign = role === 'admin' || role === 'almacen';
 const canConvertSale = canUsePos(role);
 
-const PAGE_SIZE = getPageSize(import.meta.env.DEFAULT_PAGE_SIZE);
+const businessSettings = await getBusinessSettings(Astro.locals.supabase);
+const PAGE_SIZE = businessSettings.page_size;
 const pageParam = Number(Astro.url.searchParams.get('page') ?? '1');
 const currentPage = Number.isInteger(pageParam) && pageParam > 0 ? pageParam : 1;
 const rangeFrom = (currentPage - 1) * PAGE_SIZE;
@@ -93,7 +94,6 @@ const [
 	salesRes,
 	customersRes,
 	productsRes,
-	businessSettings,
 ] = await Promise.all([
 	deliveriesQuery,
 	buildKpiQuery('pendiente'),
@@ -126,7 +126,6 @@ const [
 				.order('name', { ascending: true })
 				.limit(300)
 		: Promise.resolve({ data: [] }),
-	getBusinessSettings(Astro.locals.supabase),
 ]);
 
 interface DeliveryItemRow {
@@ -885,11 +884,17 @@ const getDriverName = (d: DeliveryRow) =>
 			cancelado: 'border-slate-200 bg-slate-100 text-slate-600',
 		};
 
+		const deliverySettingsEl = document.getElementById('delivery-settings-json');
+		const biz = deliverySettingsEl?.textContent
+			? JSON.parse(deliverySettingsEl.textContent)
+			: { business_name: 'Kaja+', address: null, phone: null, ticket_footer: null, timezone: null };
+
 		const fmtDate = (iso?: string | null) => {
 			if (!iso) return 'N/D';
 			return new Intl.DateTimeFormat('es-MX', {
 				dateStyle: 'short',
 				timeStyle: 'short',
+				...(biz.timezone ? { timeZone: biz.timezone } : {}),
 			}).format(new Date(iso));
 		};
 
@@ -933,10 +938,6 @@ const getDriverName = (d: DeliveryRow) =>
 		const dLinks = document.getElementById('d-links');
 		const dPrintBtn = document.getElementById('d-print-btn');
 		const printableDelivery = document.getElementById('printable-delivery');
-		const deliverySettingsEl = document.getElementById('delivery-settings-json');
-		const biz = deliverySettingsEl?.textContent
-			? JSON.parse(deliverySettingsEl.textContent)
-			: { business_name: 'Kaja+', address: null, phone: null, ticket_footer: null };
 		const dQuickBtn = document.getElementById('d-quick-btn') as HTMLButtonElement | null;
 		const dConvertSaleBtn = document.getElementById('d-convert-sale-btn') as HTMLButtonElement | null;
 		const canLinkCustomer = !document.getElementById('driver-error-banner')?.closest('main')?.querySelector('[data-driver-card]') && Boolean(document.getElementById('f-search'));

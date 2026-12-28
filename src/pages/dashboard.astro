@@ -2,7 +2,8 @@
 import AppLayout from '../layouts/AppLayout.astro';
 import { canManageCatalog, canUsePos, getRoleLabel } from '../lib/auth';
 import { formatCurrency, formatQuantity, isLowStock } from '../lib/catalog';
-import { getAppTimeZone, getTodayStartIso } from '../lib/format';
+import { getTodayStartIso } from '../lib/format';
+import { getBusinessSettings } from '../lib/settings';
 
 const user = Astro.locals.user;
 const profile = Astro.locals.profile;
@@ -20,7 +21,7 @@ const isDriver = role === 'repartidor';
 const isCatalogEditor = canManageCatalog(role);
 const hasPos = canUsePos(role);
 
-const appTimeZone = getAppTimeZone();
+const { timezone: appTimeZone } = await getBusinessSettings(Astro.locals.supabase);
 const todayIso = getTodayStartIso(appTimeZone);
 
 const todayLabel = new Intl.DateTimeFormat('es-MX', {

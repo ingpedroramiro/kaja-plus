@@ -2,6 +2,7 @@ import type { APIRoute } from 'astro';
 import { buildCsvResponse } from '../../lib/csv';
 import { formatDateTime, getDateStringInTimeZone } from '../../lib/format';
 import { requireRole } from '../../lib/http';
+import { getBusinessSettings } from '../../lib/settings';
 
 const STATUS_LABELS: Record<string, string> = {
 	pendiente: 'Pendiente',
@@ -56,6 +57,7 @@ export const GET: APIRoute = async ({ url, locals }) => {
 		return new Response('Error al generar el archivo CSV de entregas.', { status: 500 });
 	}
 
+	const { timezone } = await getBusinessSettings(locals.supabase);
 	const deliveries = (data ?? []) as unknown as DeliveryCsvRow[];
 	const headers = [
 		'Cliente',
@@ -87,11 +89,11 @@ export const GET: APIRoute = async ({ url, locals }) => {
 			driverName,
 			STATUS_LABELS[d.status] ?? d.status,
 			d.sales?.folio ? `#${d.sales.folio}` : '',
-			formatDateTime(d.created_at),
-			d.delivered_at ? formatDateTime(d.delivered_at) : '',
+			formatDateTime(d.created_at, timezone),
+			d.delivered_at ? formatDateTime(d.delivered_at, timezone) : '',
 		];
 	});
 
-	const dateTag = getDateStringInTimeZone();
+	const dateTag = getDateStringInTimeZone(new Date(), timezone);
 	return buildCsvResponse(headers, rows, `kaja-entregas-${dateTag}.csv`);
 };

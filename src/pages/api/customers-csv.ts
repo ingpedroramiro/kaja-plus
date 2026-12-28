@@ -2,6 +2,7 @@ import type { APIRoute } from 'astro';
 import { buildCsvResponse } from '../../lib/csv';
 import { formatDateTime, getDateStringInTimeZone } from '../../lib/format';
 import { requireRole } from '../../lib/http';
+import { getBusinessSettings } from '../../lib/settings';
 
 interface CustomerCsvRow {
 	full_name: string;
@@ -39,6 +40,7 @@ export const GET: APIRoute = async ({ url, locals }) => {
 		return new Response('Error al generar el archivo CSV de clientes.', { status: 500 });
 	}
 
+	const { timezone } = await getBusinessSettings(locals.supabase);
 	const customers = (data ?? []) as unknown as CustomerCsvRow[];
 	const headers = ['Nombre', 'Teléfono', 'Dirección', 'Notas', 'Estado', 'Registrado'];
 	const rows = customers.map((c) => [
@@ -47,9 +49,9 @@ export const GET: APIRoute = async ({ url, locals }) => {
 		c.address ?? '',
 		c.notes ?? '',
 		c.is_active ? 'Activo' : 'Inactivo',
-		formatDateTime(c.created_at),
+		formatDateTime(c.created_at, timezone),
 	]);
 
-	const dateTag = getDateStringInTimeZone();
+	const dateTag = getDateStringInTimeZone(new Date(), timezone);
 	return buildCsvResponse(headers, rows, `kaja-clientes-${dateTag}.csv`);
 };

@@ -2,7 +2,7 @@
 import AppLayout from '../layouts/AppLayout.astro';
 import Pagination from '../components/Pagination.astro';
 import { canUsePos } from '../lib/auth';
-import { getPageSize, isValidDateParam, safeJsonForScript } from '../lib/http';
+import { isValidDateParam, safeJsonForScript } from '../lib/http';
 import { formatDateTime, getDateRangeBoundsIso, getDateStringInTimeZone } from '../lib/format';
 import { getBusinessSettings } from '../lib/settings';
 import { PAYMENT_METHODS, PAYMENT_METHOD_LABELS, formatCurrency, isPaymentMethod, type PaymentMethod } from '../lib/catalog';
@@ -19,7 +19,9 @@ if (!canUsePos(profile?.role)) {
 }
 
 const isAdmin = profile?.role === 'admin';
-const PAGE_SIZE = getPageSize(import.meta.env.DEFAULT_PAGE_SIZE);
+const businessSettings = await getBusinessSettings(Astro.locals.supabase);
+const appTimeZone = businessSettings.timezone;
+const PAGE_SIZE = businessSettings.page_size;
 const pageParam = Number(Astro.url.searchParams.get('page') ?? '1');
 const currentPage = Number.isInteger(pageParam) && pageParam > 0 ? pageParam : 1;
 const rangeFrom = (currentPage - 1) * PAGE_SIZE;
@@ -49,8 +51,8 @@ const applySaleFilters = <T extends {
 	eq: (col: string, val: string) => T;
 }>(query: T): T => {
 	let q = query;
-	if (validFrom) q = q.gte('created_at', getDateRangeBoundsIso(validFrom).startIso);
-	if (validTo) q = q.lte('created_at', getDateRangeBoundsIso(validTo).endIso);
+	if (validFrom) q = q.gte('created_at', getDateRangeBoundsIso(validFrom, appTimeZone).startIso);
+	if (validTo) q = q.lte('created_at', getDateRangeBoundsIso(validTo, appTimeZone).endIso);
 	if (isAdmin && cashierParam !== 'all') q = q.eq('cashier_id', cashierParam);
 	if (methodParam !== 'all') q = q.eq('payment_method', methodParam);
 	if (statusParam !== 'all') q = q.eq('status', statusParam);
@@ -79,7 +81,7 @@ const cancelledKpiQuery = applySaleFilters(
 		.eq('status', 'cancelada')
 );
 
-const [salesRes, completedKpiRes, cancelledKpiRes, cashiersRes, businessSettings] = await Promise.all([
+const [salesRes, completedKpiRes, cancelledKpiRes, cashiersRes] = await Promise.all([
 	salesQuery,
 	completedKpiQuery,
 	cancelledKpiQuery,
@@ -90,7 +92,6 @@ const [salesRes, completedKpiRes, cancelledKpiRes, cashiersRes, businessSettings
 				.in('role', ['admin', 'cajero'])
 				.order('full_name', { ascending: true })
 		: Promise.resolve({ data: [] }),
-	getBusinessSettings(Astro.locals.supabase),
 ]);
 const { data: salesData, count: totalCount, error } = salesRes;
 
@@ -292,7 +293,7 @@ for (const s of sales) {
 					<tbody class="divide-y divide-slate-100">
 						{sales.map((s) => {
 							const cashier = cashiersMap.get(s.cashier_id) ?? 'Cajero';
-							const dateKey = getDateStringInTimeZone(new Date(s.created_at));
+							const dateKey = getDateStringInTimeZone(new Date(s.created_at), appTimeZone);
 							return (
 								<tr
 									class="transition hover:bg-slate-50/70"
@@ -306,7 +307,7 @@ for (const s of sales) {
 										#{s.folio}
 									</td>
 									<td class="whitespace-nowrap px-5 py-3.5 text-xs tabular-nums text-slate-500">
-										{formatDateTime(s.created_at)}
+										{formatDateTime(s.created_at, appTimeZone)}
 									</td>
 									<td class="whitespace-nowrap px-5 py-3.5 text-slate-700">{cashier}</td>
 									<td class="whitespace-nowrap px-5 py-3.5 text-xs font-medium text-slate-600">

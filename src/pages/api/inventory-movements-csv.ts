@@ -3,6 +3,7 @@ import { MOVEMENT_TYPE_LABELS, type MovementType } from '../../lib/catalog';
 import { buildCsvResponse } from '../../lib/csv';
 import { formatDateTime, getDateRangeBoundsIso } from '../../lib/format';
 import { isValidDateParam, json, requireAdmin, sanitizeFilenamePart } from '../../lib/http';
+import { getBusinessSettings } from '../../lib/settings';
 
 interface ProfileRef {
 	full_name?: string | null;
@@ -34,6 +35,8 @@ export const GET: APIRoute = async ({ url, locals }) => {
 	const safeFrom = from || null;
 	const safeTo = to || null;
 
+	const { timezone } = await getBusinessSettings(locals.supabase);
+
 	let query = locals.supabase
 		.from('stock_movements')
 		.select(
@@ -42,10 +45,10 @@ export const GET: APIRoute = async ({ url, locals }) => {
 		.order('created_at', { ascending: false });
 
 	if (safeFrom) {
-		query = query.gte('created_at', getDateRangeBoundsIso(safeFrom).startIso);
+		query = query.gte('created_at', getDateRangeBoundsIso(safeFrom, timezone).startIso);
 	}
 	if (safeTo) {
-		query = query.lte('created_at', getDateRangeBoundsIso(safeTo).endIso);
+		query = query.lte('created_at', getDateRangeBoundsIso(safeTo, timezone).endIso);
 	}
 
 	const { data, error } = await query;
@@ -84,7 +87,7 @@ export const GET: APIRoute = async ({ url, locals }) => {
 		const typeLabel = MOVEMENT_TYPE_LABELS[row.type as MovementType] ?? row.type;
 
 		rows.push([
-			formatDateTime(row.created_at),
+			formatDateTime(row.created_at, timezone),
 			productName,
 			typeLabel,
 			Number(row.quantity ?? 0),

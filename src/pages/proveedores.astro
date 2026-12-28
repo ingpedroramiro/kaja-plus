@@ -3,7 +3,8 @@ import AppLayout from '../layouts/AppLayout.astro';
 import Pagination from '../components/Pagination.astro';
 import { canManageCatalog } from '../lib/auth';
 import { formatDate } from '../lib/format';
-import { getPageSize, sanitizePhoneHref } from '../lib/http';
+import { sanitizePhoneHref } from '../lib/http';
+import { getBusinessSettings } from '../lib/settings';
 
 const user = Astro.locals.user;
 const profile = Astro.locals.profile;
@@ -16,7 +17,7 @@ if (!canManageCatalog(profile?.role)) {
 	return Astro.redirect('/dashboard', 302);
 }
 
-const PAGE_SIZE = getPageSize(import.meta.env.DEFAULT_PAGE_SIZE);
+const { page_size: PAGE_SIZE } = await getBusinessSettings(Astro.locals.supabase);
 const pageParam = Number(Astro.url.searchParams.get('page') ?? '1');
 const currentPage = Number.isInteger(pageParam) && pageParam > 0 ? pageParam : 1;
 const rangeFrom = (currentPage - 1) * PAGE_SIZE;

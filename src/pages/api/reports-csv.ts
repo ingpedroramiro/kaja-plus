@@ -2,6 +2,7 @@ import type { APIRoute } from 'astro';
 import { buildCsvResponse } from '../../lib/csv';
 import { formatDateTime, getDateRangeBoundsIso } from '../../lib/format';
 import { isValidDateParam, json, requireAdmin, sanitizeFilenamePart } from '../../lib/http';
+import { getBusinessSettings } from '../../lib/settings';
 
 export const GET: APIRoute = async ({ url, locals }) => {
 	const authError = requireAdmin(locals);
@@ -21,6 +22,8 @@ export const GET: APIRoute = async ({ url, locals }) => {
 	const safeFrom = from || null;
 	const safeTo = to || null;
 
+	const { timezone } = await getBusinessSettings(locals.supabase);
+
 	let query = locals.supabase
 		.from('sales')
 		.select(
@@ -29,10 +32,10 @@ export const GET: APIRoute = async ({ url, locals }) => {
 		.order('created_at', { ascending: false });
 
 	if (safeFrom) {
-		query = query.gte('created_at', getDateRangeBoundsIso(safeFrom).startIso);
+		query = query.gte('created_at', getDateRangeBoundsIso(safeFrom, timezone).startIso);
 	}
 	if (safeTo) {
-		query = query.lte('created_at', getDateRangeBoundsIso(safeTo).endIso);
+		query = query.lte('created_at', getDateRangeBoundsIso(safeTo, timezone).endIso);
 	}
 
 	const { data, error } = await query;
@@ -61,7 +64,7 @@ export const GET: APIRoute = async ({ url, locals }) => {
 		const cashier = prof?.full_name || prof?.username || prof?.email || 'Cajero';
 		rows.push([
 			row.folio,
-			formatDateTime(row.created_at),
+			formatDateTime(row.created_at, timezone),
 			cashier,
 			row.payment_method,
 			Number(row.subtotal ?? 0).toFixed(2),
