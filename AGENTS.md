@@ -1,5 +1,11 @@
 # Kaja+ — Guía para Agentes
 
+## Reglas obligatorias
+
+- **Exploración con `/explore`:** usar siempre la skill `/explore` para investigar y entender el código antes de hacer cambios.
+- **Archivo `.env`:** nunca ver, editar ni eliminar `.env` sin permiso explícito del usuario.
+- **Base de datos:** nunca consultar, ver, editar ni eliminar datos o estructura de la base de datos sin permiso explícito del usuario.
+
 ## Exploración del proyecto (CodeGraph)
 
 - **Usa CodeGraph primero** para buscar, explorar y analizar dependencias dentro del proyecto antes de hacer búsquedas manuales:

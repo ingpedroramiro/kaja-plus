@@ -1,0 +1,386 @@
+---
+import AppLayout from '../layouts/AppLayout.astro';
+import { canManageCustomers } from '../lib/auth';
+import { formatDateTime } from '../lib/format';
+import { sanitizePhoneHref } from '../lib/http';
+
+const user = Astro.locals.user;
+const profile = Astro.locals.profile;
+
+if (!user) {
+	return Astro.redirect('/login', 302);
+}
+
+if (!canManageCustomers(profile?.role)) {
+	return Astro.redirect('/dashboard', 302);
+}
+
+const { data: customersData, error } = await Astro.locals.supabase
+	.from('customers')
+	.select('id, full_name, phone, address, notes, is_active, created_at, updated_at')
+	.order('full_name', { ascending: true })
+	.limit(500);
+
+interface CustomerRow {
+	id: string;
+	full_name: string;
+	phone: string | null;
+	address: string | null;
+	notes: string | null;
+	is_active: boolean;
+	created_at: string;
+	updated_at: string;
+}
+
+const customers = (customersData ?? []) as unknown as CustomerRow[];
+const activeCount = customers.filter((c) => c.is_active).length;
+const inactiveCount = customers.length - activeCount;
+---
+
+<AppLayout title="Kaja+ | Clientes" pageTitle="Clientes">
+	<div class="mb-6 flex flex-wrap items-center justify-between gap-4">
+		<div>
+			<h1 class="text-2xl font-bold tracking-tight text-slate-900">Clientes</h1>
+			<p class="mt-1 text-sm text-slate-500">
+				Administra tu directorio de clientes para agilizar los pedidos a domicilio.
+			</p>
+		</div>
+
+		<button
+			type="button"
+			id="open-create-btn"
+			class="inline-flex items-center gap-2 rounded-xl bg-kaja-primary px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-kaja-primary-light"
+		>
+			<svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
+				<path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
+			</svg>
+			Nuevo cliente
+		</button>
+	</div>
+
+	{error && (
+		<div class="mb-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+			No se pudieron cargar los clientes. Intenta recargar la página.
+		</div>
+	)}
+
+	<!-- KPIs -->
+	<section class="mb-6 grid gap-4 sm:grid-cols-3">
+		<div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+			<p class="text-xs font-medium uppercase tracking-wider text-slate-500">Total</p>
+			<p class="mt-2 text-3xl font-bold text-slate-900 tabular-nums">{customers.length}</p>
+		</div>
+		<div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+			<p class="text-xs font-medium uppercase tracking-wider text-slate-500">Activos</p>
+			<p class="mt-2 text-3xl font-bold text-emerald-700 tabular-nums">{activeCount}</p>
+		</div>
+		<div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+			<p class="text-xs font-medium uppercase tracking-wider text-slate-500">Inactivos</p>
+			<p class="mt-2 text-3xl font-bold text-slate-500 tabular-nums">{inactiveCount}</p>
+		</div>
+	</section>
+
+	<!-- Filtros -->
+	<section class="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+		<div class="flex flex-wrap items-center gap-2">
+			<input
+				type="search"
+				id="f-search"
+				placeholder="Buscar por nombre, teléfono o dirección..."
+				class="w-72 max-w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm focus:border-kaja-primary focus:outline-none focus:ring-2 focus:ring-kaja-primary/20"
+			/>
+			<select id="f-status" aria-label="Filtrar por estado" class="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm">
+				<option value="all">Todos los estados</option>
+				<option value="active">Activos</option>
+				<option value="inactive">Inactivos</option>
+			</select>
+		</div>
+		<span id="customers-count" class="text-xs font-medium text-slate-500">
+			{customers.length} {customers.length === 1 ? 'cliente' : 'clientes'}
+		</span>
+	</section>
+
+	<!-- Tabla -->
+	<section class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
+		<div class="overflow-x-auto">
+			<table class="min-w-full divide-y divide-slate-200 text-sm">
+				<thead class="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
+					<tr>
+						<th class="px-5 py-3.5">Cliente</th>
+						<th class="px-5 py-3.5">Teléfono</th>
+						<th class="px-5 py-3.5">Dirección</th>
+						<th class="px-5 py-3.5">Estado</th>
+						<th class="px-5 py-3.5">Actualizado</th>
+						<th class="px-5 py-3.5 text-right">Acciones</th>
+					</tr>
+				</thead>
+				<tbody class="divide-y divide-slate-100">
+					{customers.map((c) => {
+						const phoneHref = sanitizePhoneHref(c.phone);
+						const searchText = `${c.full_name} ${c.phone ?? ''} ${c.address ?? ''} ${c.notes ?? ''}`.toLowerCase();
+						return (
+							<tr
+								class={`transition hover:bg-slate-50/70 ${c.is_active ? '' : 'opacity-65'}`}
+								data-customer-row
+								data-search={searchText}
+								data-status={c.is_active ? 'active' : 'inactive'}
+							>
+								<td class="px-5 py-3.5">
+									<p class="font-semibold text-slate-900">{c.full_name}</p>
+									{c.notes && (
+										<p class="max-w-xs truncate text-xs text-slate-400">{c.notes}</p>
+									)}
+								</td>
+								<td class="whitespace-nowrap px-5 py-3.5 text-slate-600">
+									{phoneHref ? (
+										<a href={phoneHref} class="font-medium text-kaja-primary hover:underline">
+											{c.phone}
+										</a>
+									) : (
+										<span>{c.phone || '—'}</span>
+									)}
+								</td>
+								<td class="max-w-xs px-5 py-3.5 text-slate-600">
+									<p class="truncate">{c.address || '—'}</p>
+								</td>
+								<td class="whitespace-nowrap px-5 py-3.5">
+									{c.is_active ? (
+										<span class="inline-flex rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">
+											Activo
+										</span>
+									) : (
+										<span class="inline-flex rounded-full border border-slate-200 bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-600">
+											Inactivo
+										</span>
+									)}
+								</td>
+								<td class="whitespace-nowrap px-5 py-3.5 text-xs tabular-nums text-slate-500">
+									{formatDateTime(c.updated_at)}
+								</td>
+								<td class="whitespace-nowrap px-5 py-3.5 text-right">
+									<div class="inline-flex items-center gap-2">
+										<button
+											type="button"
+											class="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:border-kaja-primary hover:text-kaja-primary"
+											data-edit-btn
+											data-id={c.id}
+											data-name={c.full_name}
+											data-phone={c.phone ?? ''}
+											data-address={c.address ?? ''}
+											data-notes={c.notes ?? ''}
+										>
+											Editar
+										</button>
+										<button
+											type="button"
+											class={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
+												c.is_active
+													? 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
+													: 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+											}`}
+											data-toggle-btn
+											data-id={c.id}
+											data-active={c.is_active ? 'true' : 'false'}
+										>
+											{c.is_active ? 'Desactivar' : 'Reactivar'}
+										</button>
+									</div>
+								</td>
+							</tr>
+						);
+					})}
+				</tbody>
+			</table>
+		</div>
+		<div id="customers-empty" class={`px-6 py-12 text-center ${customers.length > 0 ? 'hidden' : ''}`}>
+			<p class="text-sm font-semibold text-slate-700">No hay clientes para mostrar</p>
+			<p class="mt-1 text-xs text-slate-500">Registra tu primer cliente para reutilizar sus datos en entregas.</p>
+		</div>
+	</section>
+
+	<!-- Modal: Crear / Editar cliente -->
+	<div id="customer-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[1px]">
+		<div class="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl">
+			<h2 id="modal-title" class="text-lg font-bold text-slate-900">Nuevo cliente</h2>
+			<form id="customer-form" class="mt-4 space-y-3.5">
+				<input type="hidden" id="c-id" />
+				<div>
+					<label for="c-name" class="mb-1 block text-xs font-semibold text-slate-700">Nombre completo *</label>
+					<input id="c-name" required maxlength="120" class="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm focus:border-kaja-primary focus:outline-none focus:ring-2 focus:ring-kaja-primary/20" />
+				</div>
+				<div>
+					<label for="c-phone" class="mb-1 block text-xs font-semibold text-slate-700">Teléfono</label>
+					<input id="c-phone" maxlength="40" placeholder="Ej. 55 1234 5678" class="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm focus:border-kaja-primary focus:outline-none focus:ring-2 focus:ring-kaja-primary/20" />
+				</div>
+				<div>
+					<label for="c-address" class="mb-1 block text-xs font-semibold text-slate-700">Dirección</label>
+					<textarea id="c-address" rows="2" maxlength="300" placeholder="Calle, número, colonia..." class="w-full resize-none rounded-xl border border-slate-300 px-3.5 py-2 text-sm focus:border-kaja-primary focus:outline-none focus:ring-2 focus:ring-kaja-primary/20"></textarea>
+				</div>
+				<div>
+					<label for="c-notes" class="mb-1 block text-xs font-semibold text-slate-700">Referencias / Notas</label>
+					<input id="c-notes" maxlength="400" placeholder="Ej. Portón negro, tocar timbre..." class="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm focus:border-kaja-primary focus:outline-none focus:ring-2 focus:ring-kaja-primary/20" />
+				</div>
+				<p id="c-error" class="hidden rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700"></p>
+				<div class="flex justify-end gap-2 pt-2">
+					<button type="button" id="cancel-modal-btn" class="rounded-xl border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700">Cancelar</button>
+					<button type="submit" id="save-btn" class="rounded-xl bg-kaja-primary px-4 py-2 text-sm font-semibold text-white hover:bg-kaja-primary-light">Guardar</button>
+				</div>
+			</form>
+		</div>
+	</div>
+
+	<div id="toast" class="pointer-events-none fixed bottom-5 right-5 z-[60] hidden rounded-xl bg-slate-900 px-4 py-3 text-sm font-medium text-white shadow-lg"></div>
+
+	<script>
+		const fSearch = document.getElementById('f-search') as HTMLInputElement | null;
+		const fStatus = document.getElementById('f-status') as HTMLSelectElement | null;
+		const rows = Array.from(document.querySelectorAll<HTMLTableRowElement>('[data-customer-row]'));
+		const countEl = document.getElementById('customers-count');
+		const emptyEl = document.getElementById('customers-empty');
+		const toastEl = document.getElementById('toast');
+
+		let toastTimer: number | undefined;
+		const showToast = (msg: string, isError = false) => {
+			if (!toastEl) return;
+			toastEl.textContent = msg;
+			toastEl.className = `pointer-events-none fixed bottom-5 right-5 z-[60] rounded-xl px-4 py-3 text-sm font-medium text-white shadow-lg ${
+				isError ? 'bg-red-600' : 'bg-slate-900'
+			}`;
+			window.clearTimeout(toastTimer);
+			toastTimer = window.setTimeout(() => toastEl.classList.add('hidden'), 2600);
+		};
+
+		function applyFilters() {
+			const q = (fSearch?.value ?? '').trim().toLowerCase();
+			const st = fStatus?.value ?? 'all';
+			let visible = 0;
+
+			for (const row of rows) {
+				const matchesQ = !q || (row.dataset.search ?? '').includes(q);
+				const matchesSt = st === 'all' || row.dataset.status === st;
+				const ok = matchesQ && matchesSt;
+				row.classList.toggle('hidden', !ok);
+				if (ok) visible++;
+			}
+			if (countEl) countEl.textContent = `${visible} ${visible === 1 ? 'cliente' : 'clientes'}`;
+			emptyEl?.classList.toggle('hidden', visible > 0);
+		}
+
+		fSearch?.addEventListener('input', applyFilters);
+		fStatus?.addEventListener('change', applyFilters);
+
+		const modal = document.getElementById('customer-modal');
+		const modalTitle = document.getElementById('modal-title');
+		const cId = document.getElementById('c-id') as HTMLInputElement | null;
+		const cName = document.getElementById('c-name') as HTMLInputElement | null;
+		const cPhone = document.getElementById('c-phone') as HTMLInputElement | null;
+		const cAddress = document.getElementById('c-address') as HTMLTextAreaElement | null;
+		const cNotes = document.getElementById('c-notes') as HTMLInputElement | null;
+		const cError = document.getElementById('c-error');
+		const saveBtn = document.getElementById('save-btn') as HTMLButtonElement | null;
+
+		const openModal = (data?: { id: string; name: string; phone: string; address: string; notes: string }) => {
+			if (!modal || !cId || !cName || !cPhone || !cAddress || !cNotes) return;
+			cError?.classList.add('hidden');
+			cId.value = data?.id ?? '';
+			cName.value = data?.name ?? '';
+			cPhone.value = data?.phone ?? '';
+			cAddress.value = data?.address ?? '';
+			cNotes.value = data?.notes ?? '';
+			if (modalTitle) modalTitle.textContent = data ? 'Editar cliente' : 'Nuevo cliente';
+			modal.classList.remove('hidden');
+			modal.classList.add('flex');
+			cName.focus();
+		};
+
+		const closeModal = () => {
+			modal?.classList.add('hidden');
+			modal?.classList.remove('flex');
+		};
+
+		document.getElementById('open-create-btn')?.addEventListener('click', () => openModal());
+		document.getElementById('cancel-modal-btn')?.addEventListener('click', closeModal);
+		modal?.addEventListener('click', (e) => {
+			if (e.target === modal) closeModal();
+		});
+		document.addEventListener('keydown', (e) => {
+			if (e.key === 'Escape') closeModal();
+		});
+
+		document.querySelectorAll<HTMLButtonElement>('[data-edit-btn]').forEach((btn) => {
+			btn.addEventListener('click', () => {
+				openModal({
+					id: btn.dataset.id ?? '',
+					name: btn.dataset.name ?? '',
+					phone: btn.dataset.phone ?? '',
+					address: btn.dataset.address ?? '',
+					notes: btn.dataset.notes ?? '',
+				});
+			});
+		});
+
+		document.getElementById('customer-form')?.addEventListener('submit', async (e) => {
+			e.preventDefault();
+			if (!cId || !cName || !cPhone || !cAddress || !cNotes || !cError) return;
+			cError.classList.add('hidden');
+			if (saveBtn) saveBtn.disabled = true;
+
+			const isEdit = Boolean(cId.value);
+			const body = {
+				...(isEdit ? { id: cId.value } : {}),
+				full_name: cName.value.trim(),
+				phone: cPhone.value.trim() || null,
+				address: cAddress.value.trim() || null,
+				notes: cNotes.value.trim() || null,
+			};
+
+			try {
+				const res = await fetch('/api/customers', {
+					method: isEdit ? 'PATCH' : 'POST',
+					headers: { 'Content-Type': 'application/json' },
+					body: JSON.stringify(body),
+				});
+				const payload = await res.json().catch(() => ({}));
+				if (!res.ok) {
+					cError.textContent = payload?.error || 'No se pudo guardar el cliente.';
+					cError.classList.remove('hidden');
+					return;
+				}
+				closeModal();
+				showToast(isEdit ? 'Cliente actualizado.' : 'Cliente registrado.');
+				setTimeout(() => window.location.reload(), 450);
+			} catch {
+				cError.textContent = 'Error de conexión con el servidor.';
+				cError.classList.remove('hidden');
+			} finally {
+				if (saveBtn) saveBtn.disabled = false;
+			}
+		});
+
+		document.querySelectorAll<HTMLButtonElement>('[data-toggle-btn]').forEach((btn) => {
+			btn.addEventListener('click', async () => {
+				const id = btn.dataset.id ?? '';
+				const isActive = btn.dataset.active === 'true';
+				btn.disabled = true;
+				try {
+					const res = await fetch('/api/customers', {
+						method: 'PATCH',
+						headers: { 'Content-Type': 'application/json' },
+						body: JSON.stringify({ id, is_active: !isActive }),
+					});
+					const payload = await res.json().catch(() => ({}));
+					if (!res.ok) {
+						showToast(payload?.error || 'No se pudo actualizar el estado.', true);
+						return;
+					}
+					showToast(isActive ? 'Cliente desactivado.' : 'Cliente reactivado.');
+					setTimeout(() => window.location.reload(), 400);
+				} catch {
+					showToast('Error de conexión con el servidor.', true);
+				} finally {
+					btn.disabled = false;
+				}
+			});
+		});
+	</script>
+</AppLayout>

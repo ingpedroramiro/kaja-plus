@@ -1,6 +1,6 @@
 ---
 import AppLayout from '../layouts/AppLayout.astro';
-import { canUsePos } from '../lib/auth';
+import { canManageAllCashRegisters, canUseCashRegister } from '../lib/auth';
 import { formatCurrency } from '../lib/catalog';
 import { formatDateTime } from '../lib/format';
 
@@ -11,22 +11,63 @@ if (!user) {
 	return Astro.redirect('/login', 302);
 }
 
-if (!canUsePos(profile?.role)) {
+if (!canUseCashRegister(profile?.role)) {
 	return Astro.redirect('/dashboard', 302);
 }
 
-const isAdmin = profile?.role === 'admin';
+const isAdmin = canManageAllCashRegisters(profile?.role);
 
-const { data: registersData, error } = await Astro.locals.supabase
+interface ProfileRef {
+	full_name?: string | null;
+	username?: string | null;
+	email?: string | null;
+}
+
+interface CashRegisterRow {
+	id: string;
+	opened_by: string;
+	opened_at: string;
+	opening_amount: number;
+	closed_by: string | null;
+	closed_at: string | null;
+	expected_amount: number | null;
+	counted_amount: number | null;
+	difference: number | null;
+	status: string;
+	opened_by_profile?: ProfileRef | ProfileRef[] | null;
+	closed_by_profile?: ProfileRef | ProfileRef[] | null;
+}
+
+const selectCols = isAdmin
+	? 'id, opened_by, opened_at, opening_amount, closed_by, closed_at, expected_amount, counted_amount, difference, status, opened_by_profile:profiles!cash_registers_opened_by_fkey(full_name, username, email), closed_by_profile:profiles!cash_registers_closed_by_fkey(full_name, username, email)'
+	: 'id, opened_by, opened_at, opening_amount, closed_by, closed_at, expected_amount, counted_amount, difference, status';
+
+let registersQuery = Astro.locals.supabase
 	.from('cash_registers')
-	.select(
-		'id, opened_by, opened_at, opening_amount, closed_by, closed_at, expected_amount, counted_amount, difference, status'
-	)
+	.select(selectCols)
 	.order('opened_at', { ascending: false })
 	.limit(30);
 
-const registers = registersData ?? [];
+if (!isAdmin) {
+	registersQuery = registersQuery.eq('opened_by', user.id);
+}
+
+const { data: registersData, error } = await registersQuery;
+
+const registers = (registersData ?? []) as unknown as CashRegisterRow[];
 const activeRegister = registers.find((r) => r.opened_by === user.id && r.status === 'abierta') ?? null;
+const otherOpenRegisters = isAdmin
+	? registers.filter((r) => r.opened_by !== user.id && r.status === 'abierta')
+	: [];
+
+const getProfileLabel = (ref?: ProfileRef | ProfileRef[] | null, fallback = 'Usuario') => {
+	const p = Array.isArray(ref) ? ref[0] : ref;
+	if (!p) return fallback;
+	if (p.full_name?.trim()) return p.full_name.trim();
+	if (p.username?.trim()) return `@${p.username.trim()}`;
+	if (p.email?.trim()) return p.email.trim();
+	return fallback;
+};
 
 let cashSalesTotal = 0;
 let otherSalesTotal = 0;
@@ -77,6 +118,49 @@ if (activeRegister) {
 	movements = movsRes.data ?? [];
 }
 
+const otherOpenWithExpected = await Promise.all(
+	otherOpenRegisters.map(async (reg) => {
+		const [salesRes, movsRes] = await Promise.all([
+			Astro.locals.supabase
+				.from('sales')
+				.select('id, total, payment_method, sale_payments(method, amount)')
+				.eq('cash_register_id', reg.id)
+				.eq('status', 'completada'),
+			Astro.locals.supabase
+				.from('cash_movements')
+				.select('type, amount')
+				.eq('cash_register_id', reg.id),
+		]);
+
+		const cashSales = (salesRes.data ?? []).reduce((sum, s) => {
+			const payments = Array.isArray(s.sale_payments) ? s.sale_payments : [];
+			if (payments.length > 0) {
+				return (
+					sum +
+					payments
+						.filter((p) => p.method === 'efectivo')
+						.reduce((pSum, p) => pSum + Number(p.amount ?? 0), 0)
+				);
+			}
+			return s.payment_method === 'efectivo' ? sum + Number(s.total ?? 0) : sum;
+		}, 0);
+		const ingresos = (movsRes.data ?? [])
+			.filter((m) => m.type === 'ingreso')
+			.reduce((sum, m) => sum + Number(m.amount ?? 0), 0);
+		const retiros = (movsRes.data ?? [])
+			.filter((m) => m.type === 'retiro')
+			.reduce((sum, m) => sum + Number(m.amount ?? 0), 0);
+		const expected =
+			Math.round((Number(reg.opening_amount) + cashSales + ingresos - retiros) * 100) / 100;
+
+		return {
+			...reg,
+			ownerLabel: getProfileLabel(reg.opened_by_profile, 'Cajero'),
+			expectedAmount: expected,
+		};
+	})
+);
+
 const ingresosTotal = movements
 	.filter((m) => m.type === 'ingreso')
 	.reduce((sum, m) => sum + Number(m.amount ?? 0), 0);
@@ -87,7 +171,9 @@ const expectedAmount = activeRegister
 	? Math.round((Number(activeRegister.opening_amount) + cashSalesTotal + ingresosTotal - retirosTotal) * 100) / 100
 	: 0;
 
-const closedRegisters = registers.filter((r) => r.status === 'cerrada');
+const closedRegisters = registers.filter(
+	(r) => r.status === 'cerrada' && (isAdmin || r.opened_by === user.id)
+);
 ---
 
 <AppLayout title="Kaja+ | Cortes de Caja" pageTitle="Cortes de Caja">
@@ -143,7 +229,7 @@ const closedRegisters = registers.filter((r) => r.status === 'cerrada');
 						Caja abierta desde {formatDateTime(activeRegister.opened_at)}
 					</span>
 					<span class="text-xs text-emerald-800">
-						Las ventas realizadas en <strong>/pos</strong> se enlazan automáticamente a este turno.
+						Las ventas realizadas en el <strong>Punto de Venta</strong> se enlazan automáticamente a este turno.
 					</span>
 				</div>
 			</section>
@@ -239,6 +325,75 @@ const closedRegisters = registers.filter((r) => r.status === 'cerrada');
 		</section>
 	)}
 
+	<!-- Turnos abiertos de otros cajeros (solo admin) -->
+	{isAdmin && otherOpenWithExpected.length > 0 && (
+		<section class="mb-8 overflow-hidden rounded-2xl border border-amber-200 bg-white shadow-xs">
+			<div class="flex flex-wrap items-center justify-between gap-2 border-b border-amber-100 bg-amber-50/70 px-5 py-4">
+				<div>
+					<h2 class="text-base font-semibold text-slate-900">Turnos abiertos de otros cajeros</h2>
+					<p class="text-xs text-slate-600">
+						Como administrador puedes registrar movimientos o cerrar turnos abiertos de cualquier usuario.
+					</p>
+				</div>
+				<span class="inline-flex rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-800">
+					{otherOpenWithExpected.length} {otherOpenWithExpected.length === 1 ? 'abierto' : 'abiertos'}
+				</span>
+			</div>
+			<div class="overflow-x-auto">
+				<table class="min-w-full divide-y divide-slate-200 text-sm">
+					<thead class="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
+						<tr>
+							<th class="px-5 py-3">Responsable</th>
+							<th class="px-5 py-3">Apertura</th>
+							<th class="px-5 py-3 text-right">Fondo inicial</th>
+							<th class="px-5 py-3 text-right">Esperado</th>
+							<th class="px-5 py-3 text-right">Acciones</th>
+						</tr>
+					</thead>
+					<tbody class="divide-y divide-slate-100">
+						{otherOpenWithExpected.map((r) => (
+							<tr>
+								<td class="whitespace-nowrap px-5 py-3 font-medium text-slate-900">
+									{r.ownerLabel}
+								</td>
+								<td class="whitespace-nowrap px-5 py-3 text-xs tabular-nums text-slate-600">
+									{formatDateTime(r.opened_at)}
+								</td>
+								<td class="whitespace-nowrap px-5 py-3 text-right font-mono text-xs tabular-nums text-slate-700">
+									{formatCurrency(r.opening_amount)}
+								</td>
+								<td class="whitespace-nowrap px-5 py-3 text-right font-mono text-xs font-semibold tabular-nums text-kaja-primary">
+									{formatCurrency(r.expectedAmount)}
+								</td>
+								<td class="whitespace-nowrap px-5 py-3 text-right">
+									<div class="inline-flex items-center gap-2">
+										<button
+											type="button"
+											data-mov-register={r.id}
+											data-mov-owner={r.ownerLabel}
+											class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:border-kaja-primary hover:text-kaja-primary"
+										>
+											Ingreso / Retiro
+										</button>
+										<button
+											type="button"
+											data-close-register={r.id}
+											data-close-owner={r.ownerLabel}
+											data-close-expected={String(r.expectedAmount)}
+											class="rounded-lg bg-kaja-accent px-3 py-1.5 text-xs font-bold text-slate-950 transition hover:bg-amber-400"
+										>
+											Cerrar turno
+										</button>
+									</div>
+								</td>
+							</tr>
+						))}
+					</tbody>
+				</table>
+			</div>
+		</section>
+	)}
+
 	<!-- Historial de cortes cerrados -->
 	<section class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
 		<div class="border-b border-slate-100 px-5 py-4">
@@ -251,6 +406,7 @@ const closedRegisters = registers.filter((r) => r.status === 'cerrada');
 				<table class="min-w-full divide-y divide-slate-200 text-sm">
 					<thead class="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
 						<tr>
+							{isAdmin && <th class="px-5 py-3">Responsable</th>}
 							<th class="px-5 py-3">Apertura</th>
 							<th class="px-5 py-3">Cierre</th>
 							<th class="px-5 py-3 text-right">Fondo</th>
@@ -262,8 +418,21 @@ const closedRegisters = registers.filter((r) => r.status === 'cerrada');
 					<tbody class="divide-y divide-slate-100">
 						{closedRegisters.map((r) => {
 							const diff = Number(r.difference ?? 0);
+							const ownerLabel = isAdmin ? getProfileLabel(r.opened_by_profile, 'Cajero') : '';
+							const closedByDifferent = isAdmin && r.closed_by && r.closed_by !== r.opened_by;
+							const closedByLabel = closedByDifferent
+								? getProfileLabel(r.closed_by_profile, 'Administrador')
+								: '';
 							return (
 								<tr>
+									{isAdmin && (
+										<td class="whitespace-nowrap px-5 py-3">
+											<p class="text-xs font-semibold text-slate-900">{ownerLabel}</p>
+											{closedByDifferent && (
+												<p class="text-[11px] text-slate-500">Cerró: {closedByLabel}</p>
+											)}
+										</td>
+									)}
 									<td class="whitespace-nowrap px-5 py-3 text-xs tabular-nums text-slate-600">
 										{formatDateTime(r.opened_at)}
 									</td>
@@ -341,6 +510,9 @@ const closedRegisters = registers.filter((r) => r.status === 'cerrada');
 	<div id="mov-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[1px]">
 		<div class="w-full max-w-sm rounded-2xl bg-white p-6 shadow-xl">
 			<h2 class="text-lg font-bold text-slate-900">Movimiento de efectivo</h2>
+			<p id="mov-modal-subtitle" class="mt-1 text-xs text-slate-500">
+				Turno actual
+			</p>
 			<form id="mov-form" class="mt-4 space-y-4">
 				<input type="hidden" id="mov-register-id" value={activeRegister?.id ?? ''} />
 				<div>
@@ -375,8 +547,11 @@ const closedRegisters = registers.filter((r) => r.status === 'cerrada');
 	<div id="close-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[1px]">
 		<div class="w-full max-w-sm rounded-2xl bg-white p-6 shadow-xl">
 			<h2 class="text-lg font-bold text-slate-900">Cerrar turno de caja</h2>
+			<p id="close-modal-subtitle" class="mt-1 text-xs text-slate-500">
+				Turno actual
+			</p>
 			<p class="mt-1 text-xs text-slate-500">
-				Efectivo esperado en sistema: <strong class="font-mono text-slate-900">{formatCurrency(expectedAmount)}</strong>
+				Efectivo esperado en sistema: <strong id="close-expected-label" class="font-mono text-slate-900">{formatCurrency(expectedAmount)}</strong>
 			</p>
 			<form id="close-form" class="mt-4 space-y-4">
 				<input type="hidden" id="close-register-id" value={activeRegister?.id ?? ''} />
@@ -426,22 +601,20 @@ const closedRegisters = registers.filter((r) => r.status === 'cerrada');
 			el?.classList.remove('flex');
 		};
 
-		document.getElementById('open-register-btn')?.addEventListener('click', () => openModal('open-modal'));
-		document.getElementById('open-mov-btn')?.addEventListener('click', () => openModal('mov-modal'));
-		document.getElementById('open-close-btn')?.addEventListener('click', () => openModal('close-modal'));
-		document.querySelectorAll<HTMLButtonElement>('[data-close-modal]').forEach((btn) => {
-			btn.addEventListener('click', () => {
-				if (btn.dataset.closeModal) closeModal(btn.dataset.closeModal);
-			});
-		});
-
+		const ownRegisterId = (document.getElementById('mov-register-id') as HTMLInputElement | null)?.value ?? '';
+		const ownExpected = Number((document.getElementById('expected-hidden') as HTMLInputElement | null)?.value ?? 0);
+		const movRegisterIdInput = document.getElementById('mov-register-id') as HTMLInputElement | null;
+		const movSubtitle = document.getElementById('mov-modal-subtitle');
+		const closeRegisterIdInput = document.getElementById('close-register-id') as HTMLInputElement | null;
+		const closeSubtitle = document.getElementById('close-modal-subtitle');
+		const closeExpectedLabel = document.getElementById('close-expected-label');
 		const countedInput = document.getElementById('counted-amount') as HTMLInputElement | null;
 		const expectedHidden = document.getElementById('expected-hidden') as HTMLInputElement | null;
 		const diffPreview = document.getElementById('close-diff-preview');
 		const fmt = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' });
 
-		countedInput?.addEventListener('input', () => {
-			if (!diffPreview || !expectedHidden) return;
+		const updateCloseDiff = () => {
+			if (!diffPreview || !expectedHidden || !countedInput) return;
 			const expected = Number(expectedHidden.value || 0);
 			const counted = Number(countedInput.value || 0);
 			const diff = Math.round((counted - expected) * 100) / 100;
@@ -449,7 +622,55 @@ const closedRegisters = registers.filter((r) => r.status === 'cerrada');
 			diffPreview.className = `font-mono text-sm ${
 				diff === 0 ? 'text-emerald-700' : diff > 0 ? 'text-sky-700' : 'text-red-700'
 			}`;
+		};
+
+		const openMovModalFor = (registerId: string, label: string) => {
+			if (movRegisterIdInput) movRegisterIdInput.value = registerId;
+			if (movSubtitle) movSubtitle.textContent = label;
+			document.getElementById('mov-error')?.classList.add('hidden');
+			openModal('mov-modal');
+		};
+
+		const openCloseModalFor = (registerId: string, label: string, expected: number) => {
+			if (closeRegisterIdInput) closeRegisterIdInput.value = registerId;
+			if (closeSubtitle) closeSubtitle.textContent = label;
+			if (expectedHidden) expectedHidden.value = String(expected);
+			if (closeExpectedLabel) closeExpectedLabel.textContent = fmt.format(expected);
+			if (countedInput) countedInput.value = expected.toFixed(2);
+			document.getElementById('close-error')?.classList.add('hidden');
+			updateCloseDiff();
+			openModal('close-modal');
+		};
+
+		document.getElementById('open-register-btn')?.addEventListener('click', () => openModal('open-modal'));
+		document.getElementById('open-mov-btn')?.addEventListener('click', () =>
+			openMovModalFor(ownRegisterId, 'Tu turno actual')
+		);
+		document.getElementById('open-close-btn')?.addEventListener('click', () =>
+			openCloseModalFor(ownRegisterId, 'Tu turno actual', ownExpected)
+		);
+		document.querySelectorAll<HTMLButtonElement>('[data-mov-register]').forEach((btn) => {
+			btn.addEventListener('click', () => {
+				const id = btn.dataset.movRegister ?? '';
+				const owner = btn.dataset.movOwner ?? 'Cajero';
+				openMovModalFor(id, `Turno de ${owner}`);
+			});
 		});
+		document.querySelectorAll<HTMLButtonElement>('[data-close-register]').forEach((btn) => {
+			btn.addEventListener('click', () => {
+				const id = btn.dataset.closeRegister ?? '';
+				const owner = btn.dataset.closeOwner ?? 'Cajero';
+				const expected = Number(btn.dataset.closeExpected ?? 0);
+				openCloseModalFor(id, `Turno de ${owner}`, expected);
+			});
+		});
+		document.querySelectorAll<HTMLButtonElement>('[data-close-modal]').forEach((btn) => {
+			btn.addEventListener('click', () => {
+				if (btn.dataset.closeModal) closeModal(btn.dataset.closeModal);
+			});
+		});
+
+		countedInput?.addEventListener('input', updateCloseDiff);
 
 		async function submitAction(body: Record<string, unknown>, errorElId: string) {
 			const errEl = document.getElementById(errorElId);

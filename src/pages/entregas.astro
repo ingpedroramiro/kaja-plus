@@ -1,5 +1,6 @@
 ---
 import AppLayout from '../layouts/AppLayout.astro';
+import { formatCurrency } from '../lib/catalog';
 import { formatDateTime } from '../lib/format';
 import { sanitizePhoneHref } from '../lib/http';
 
@@ -15,11 +16,11 @@ const isDriver = role === 'repartidor';
 const canCreate = role === 'admin' || role === 'almacen' || role === 'cajero';
 const canAssign = role === 'admin' || role === 'almacen';
 
-const [deliveriesRes, driversRes, salesRes] = await Promise.all([
+const [deliveriesRes, driversRes, salesRes, customersRes, productsRes] = await Promise.all([
 	Astro.locals.supabase
 		.from('deliveries')
 		.select(
-			'id, sale_id, customer_name, customer_phone, address, notes, assigned_to, status, delivered_at, created_at, driver:assigned_to(id, full_name, username, email), sales(id, folio, total)'
+			'id, sale_id, customer_id, customer_name, customer_phone, address, notes, assigned_to, status, delivered_at, created_at, driver:assigned_to(id, full_name, username, email), sales(id, folio, total), delivery_items(id, product_id, product_name, quantity, unit, notes)'
 		)
 		.order('created_at', { ascending: false })
 		.limit(100),
@@ -29,15 +30,42 @@ const [deliveriesRes, driversRes, salesRes] = await Promise.all([
 	canCreate
 		? Astro.locals.supabase
 				.from('sales')
-				.select('id, folio, total')
+				.select('id, folio, total, created_at')
 				.eq('status', 'completada')
 				.order('created_at', { ascending: false })
 				.limit(30)
 		: Promise.resolve({ data: [] }),
+	canCreate
+		? Astro.locals.supabase
+				.from('customers')
+				.select('id, full_name, phone, address, notes')
+				.eq('is_active', true)
+				.order('full_name', { ascending: true })
+				.limit(300)
+		: Promise.resolve({ data: [] }),
+	canCreate
+		? Astro.locals.supabase
+				.from('products')
+				.select('id, name, unit')
+				.eq('is_active', true)
+				.order('name', { ascending: true })
+				.limit(300)
+		: Promise.resolve({ data: [] }),
 ]);
+
+interface DeliveryItemRow {
+	id: string;
+	product_id: string | null;
+	product_name: string;
+	quantity: number;
+	unit: string;
+	notes: string | null;
+}
 
 interface DeliveryRow {
 	id: string;
+	sale_id: string | null;
+	customer_id: string | null;
 	customer_name: string;
 	customer_phone: string | null;
 	address: string;
@@ -48,11 +76,24 @@ interface DeliveryRow {
 	created_at: string;
 	driver?: { id: string; full_name: string | null; username: string | null; email: string | null } | null;
 	sales?: { id: string; folio: number; total: number } | null;
+	delivery_items?: DeliveryItemRow[];
 }
 
 const deliveries = (deliveriesRes.data ?? []) as unknown as DeliveryRow[];
 const drivers = driversRes.data ?? [];
 const recentSales = salesRes.data ?? [];
+const activeCustomers = (customersRes.data ?? []) as Array<{
+	id: string;
+	full_name: string;
+	phone: string | null;
+	address: string | null;
+	notes: string | null;
+}>;
+const activeProducts = (productsRes.data ?? []) as Array<{
+	id: string;
+	name: string;
+	unit: string;
+}>;
 
 const pendingCount = deliveries.filter((d) => d.status === 'pendiente').length;
 const inRouteCount = deliveries.filter((d) => d.status === 'en_camino').length;
@@ -71,6 +112,14 @@ const statusClass: Record<DeliveryRow['status'], string> = {
 	entregado: 'border-emerald-200 bg-emerald-50 text-emerald-700',
 	cancelado: 'border-slate-200 bg-slate-100 text-slate-600',
 };
+
+const mapsHref = (address: string) =>
+	`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`;
+
+const getDriverName = (d: DeliveryRow) =>
+	d.driver?.full_name?.trim() ||
+	(d.driver?.username ? `@${d.driver.username}` : d.driver?.email) ||
+	'Sin asignar';
 ---
 
 <AppLayout title="Kaja+ | Entregas" pageTitle="Entregas y pedidos">
@@ -81,22 +130,30 @@ const statusClass: Record<DeliveryRow['status'], string> = {
 			</h1>
 			<p class="mt-1 text-sm text-slate-500">
 				{isDriver
-					? 'Actualiza el estado de tus pedidos en ruta desde tu móvil.'
-					: 'Crea pedidos a domicilio, asigna repartidores y da seguimiento en tiempo real.'}
+					? 'Revisa los productos de cada pedido y actualiza tu avance desde el móvil.'
+					: 'Crea pedidos a domicilio, vincula clientes y productos, y da seguimiento a cada ruta.'}
 			</p>
 		</div>
 
 		{canCreate && (
-			<button
-				type="button"
-				id="open-create-btn"
-				class="inline-flex items-center gap-2 rounded-xl bg-kaja-primary px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-kaja-primary-light"
-			>
-				<svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
-					<path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
-				</svg>
-				Nuevo pedido
-			</button>
+			<div class="flex flex-wrap items-center gap-2">
+				<a
+					href="/clientes"
+					class="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:border-kaja-primary hover:text-kaja-primary"
+				>
+					Clientes
+				</a>
+				<button
+					type="button"
+					id="open-create-btn"
+					class="inline-flex items-center gap-2 rounded-xl bg-kaja-primary px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-kaja-primary-light"
+				>
+					<svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
+						<path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
+					</svg>
+					Nuevo pedido
+				</button>
+			</div>
 		)}
 	</div>
 
@@ -127,58 +184,87 @@ const statusClass: Record<DeliveryRow['status'], string> = {
 	{isDriver ? (
 		<div class="grid gap-4 sm:grid-cols-2">
 			{deliveries.length > 0 ? (
-				deliveries.map((d) => (
-					<article class="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-						<div>
-							<div class="flex items-start justify-between gap-2">
-								<h2 class="text-base font-bold text-slate-900">{d.customer_name}</h2>
-								<span class={`shrink-0 rounded-full border px-2.5 py-0.5 text-xs font-semibold ${statusClass[d.status]}`}>
-									{statusLabel[d.status]}
-								</span>
-							</div>
-							<p class="mt-2 text-sm text-slate-700">{d.address}</p>
-							{d.customer_phone && (() => {
-								const phoneHref = sanitizePhoneHref(d.customer_phone);
-								return phoneHref ? (
-									<a href={phoneHref} class="mt-1 inline-block text-xs font-semibold text-kaja-primary hover:underline">
-										Tel: {d.customer_phone}
+				deliveries.map((d) => {
+					const items = d.delivery_items ?? [];
+					const phoneHref = sanitizePhoneHref(d.customer_phone);
+					const driverName = getDriverName(d);
+					return (
+						<article class="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+							<div>
+								<div class="flex items-start justify-between gap-2">
+									<h2 class="text-base font-bold text-slate-900">{d.customer_name}</h2>
+									<span class={`shrink-0 rounded-full border px-2.5 py-0.5 text-xs font-semibold ${statusClass[d.status]}`}>
+										{statusLabel[d.status]}
+									</span>
+								</div>
+								<p class="mt-2 text-sm text-slate-700">{d.address}</p>
+								<div class="mt-2 flex flex-wrap items-center gap-3 text-xs">
+									{phoneHref && (
+										<a href={phoneHref} class="font-semibold text-kaja-primary hover:underline">
+											Llamar: {d.customer_phone}
+										</a>
+									)}
+									<a
+										href={mapsHref(d.address)}
+										target="_blank"
+										rel="noopener noreferrer"
+										class="font-semibold text-sky-700 hover:underline"
+									>
+										Abrir en mapa
 									</a>
-								) : (
-									<p class="mt-1 text-xs text-slate-500">Tel: {d.customer_phone}</p>
-								);
-							})()}
-							{d.notes && (
-								<p class="mt-2 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
-									{d.notes}
-								</p>
-							)}
-							<p class="mt-2 text-[11px] text-slate-400">
-								{d.sales ? `Venta #${d.sales.folio} · ` : ''}{formatDateTime(d.created_at)}
-							</p>
-						</div>
+								</div>
+								{d.notes && (
+									<p class="mt-2 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
+										{d.notes}
+									</p>
+								)}
+								<div class="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+									<span>
+										{items.length > 0
+											? `${items.length} ${items.length === 1 ? 'producto' : 'productos'}`
+											: 'Sin lista de productos'}
+									</span>
+									<span>
+										{d.delivered_at
+											? `Entregado: ${formatDateTime(d.delivered_at)}`
+											: formatDateTime(d.created_at)}
+									</span>
+								</div>
+							</div>
 
-						{d.status === 'pendiente' && (
-							<button
-								type="button"
-								data-driver-status="en_camino"
-								data-id={d.id}
-								class="mt-4 w-full rounded-xl bg-sky-600 px-4 py-3 text-sm font-bold text-white transition hover:bg-sky-700"
-							>
-								Iniciar ruta
-							</button>
-						)}
-						{d.status === 'en_camino' && (
-							<button
-								type="button"
-								data-driver-status="entregado"
-								data-id={d.id}
-								class="mt-4 w-full rounded-xl bg-emerald-600 px-4 py-3 text-sm font-bold text-white transition hover:bg-emerald-700"
-							>
-								Marcar entregado
-							</button>
-						)}
-					</article>
-				))
+							<div class="mt-4 flex flex-col gap-2">
+								<button
+									type="button"
+									data-detail-btn
+									data-delivery={JSON.stringify({ ...d, driver_name: driverName })}
+									class="w-full rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:border-kaja-primary hover:text-kaja-primary"
+								>
+									Ver detalle y productos
+								</button>
+								{d.status === 'pendiente' && (
+									<button
+										type="button"
+										data-driver-status="en_camino"
+										data-id={d.id}
+										class="w-full rounded-xl bg-sky-600 px-4 py-3 text-sm font-bold text-white transition hover:bg-sky-700"
+									>
+										Iniciar ruta
+									</button>
+								)}
+								{d.status === 'en_camino' && (
+									<button
+										type="button"
+										data-driver-status="entregado"
+										data-id={d.id}
+										class="w-full rounded-xl bg-emerald-600 px-4 py-3 text-sm font-bold text-white transition hover:bg-emerald-700"
+									>
+										Marcar entregado
+									</button>
+								)}
+							</div>
+						</article>
+					);
+				})
 			) : (
 				<div class="rounded-2xl border border-slate-200 bg-white px-6 py-12 text-center sm:col-span-2">
 					<p class="text-sm font-semibold text-slate-700">No tienes entregas asignadas por ahora</p>
@@ -186,131 +272,322 @@ const statusClass: Record<DeliveryRow['status'], string> = {
 			)}
 		</div>
 	) : (
-		<section class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
-			<div class="overflow-x-auto">
-				<table class="min-w-full divide-y divide-slate-200 text-sm">
-					<thead class="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
-						<tr>
-							<th class="px-5 py-3.5">Cliente</th>
-							<th class="px-5 py-3.5">Dirección</th>
-							<th class="px-5 py-3.5">Repartidor</th>
-							<th class="px-5 py-3.5">Estado</th>
-							<th class="px-5 py-3.5">Creado</th>
-							{canAssign && <th class="px-5 py-3.5 text-right">Gestión</th>}
-						</tr>
-					</thead>
-					<tbody class="divide-y divide-slate-100">
-						{deliveries.map((d) => {
-							const driverName =
-								d.driver?.full_name?.trim() ||
-								(d.driver?.username ? `@${d.driver.username}` : d.driver?.email) ||
-								'Sin asignar';
-							return (
-								<tr class="transition hover:bg-slate-50/70">
-									<td class="px-5 py-3.5">
-										<p class="font-semibold text-slate-900">{d.customer_name}</p>
-										{d.customer_phone && (
-											<p class="text-xs text-slate-500">{d.customer_phone}</p>
-										)}
-										{d.sales && (
-											<p class="mt-0.5 font-mono text-[11px] text-kaja-primary">
-												Venta #{d.sales.folio}
-											</p>
-										)}
-									</td>
-									<td class="max-w-xs px-5 py-3.5 text-slate-600">
-										<p class="truncate">{d.address}</p>
-										{d.notes && (
-											<p class="truncate text-xs text-slate-400">{d.notes}</p>
-										)}
-									</td>
-									<td class="whitespace-nowrap px-5 py-3.5 text-slate-700">{driverName}</td>
-									<td class="whitespace-nowrap px-5 py-3.5">
-										<span class={`inline-flex rounded-full border px-2.5 py-0.5 text-xs font-semibold ${statusClass[d.status]}`}>
-											{statusLabel[d.status]}
-										</span>
-									</td>
-									<td class="whitespace-nowrap px-5 py-3.5 text-xs tabular-nums text-slate-500">
-										{formatDateTime(d.created_at)}
-									</td>
-									{canAssign && (
-										<td class="whitespace-nowrap px-5 py-3.5 text-right">
-											<button
-												type="button"
-												class="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:border-kaja-primary hover:text-kaja-primary"
-												data-manage-btn
-												data-id={d.id}
-												data-status={d.status}
-												data-driver={d.assigned_to ?? ''}
-												data-name={d.customer_name}
-											>
-												Gestionar
-											</button>
-										</td>
-									)}
-								</tr>
-							);
-						})}
-					</tbody>
-				</table>
-			</div>
-
-			{deliveries.length === 0 && (
-				<div class="px-6 py-12 text-center">
-					<p class="text-sm font-semibold text-slate-700">Aún no hay entregas registradas</p>
+		<>
+			<!-- Filtros -->
+			<section class="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+				<div class="flex flex-wrap items-center gap-2">
+					<input
+						type="search"
+						id="f-search"
+						placeholder="Buscar por cliente, dirección o folio..."
+						class="w-64 max-w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm focus:border-kaja-primary focus:outline-none focus:ring-2 focus:ring-kaja-primary/20"
+					/>
+					<select id="f-status" aria-label="Filtrar por estado" class="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm">
+						<option value="all">Todos los estados</option>
+						<option value="pendiente">Pendiente</option>
+						<option value="en_camino">En camino</option>
+						<option value="entregado">Entregado</option>
+						<option value="cancelado">Cancelado</option>
+					</select>
+					{canAssign && (
+						<select id="f-driver" aria-label="Filtrar por repartidor" class="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm">
+							<option value="all">Todos los repartidores</option>
+							<option value="unassigned">Sin asignar</option>
+							{drivers.map((dr) => (
+								<option value={dr.id}>{dr.full_name || dr.username || dr.email}</option>
+							))}
+						</select>
+					)}
 				</div>
-			)}
-		</section>
+				<span id="deliveries-count" class="text-xs font-medium text-slate-500">
+					{deliveries.length} {deliveries.length === 1 ? 'entrega' : 'entregas'}
+				</span>
+			</section>
+
+			<section class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
+				<div class="overflow-x-auto">
+					<table class="min-w-full divide-y divide-slate-200 text-sm">
+						<thead class="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
+							<tr>
+								<th class="px-5 py-3.5">Cliente</th>
+								<th class="px-5 py-3.5">Dirección</th>
+								<th class="px-5 py-3.5">Productos</th>
+								<th class="px-5 py-3.5">Repartidor</th>
+								<th class="px-5 py-3.5">Estado</th>
+								<th class="px-5 py-3.5">Fecha</th>
+								<th class="px-5 py-3.5 text-right">Acciones</th>
+							</tr>
+						</thead>
+						<tbody class="divide-y divide-slate-100">
+							{deliveries.map((d) => {
+								const driverName = getDriverName(d);
+								const items = d.delivery_items ?? [];
+								const searchText = `${d.customer_name} ${d.customer_phone ?? ''} ${d.address} ${d.notes ?? ''} ${d.sales?.folio ?? ''}`.toLowerCase();
+								return (
+									<tr
+										class="transition hover:bg-slate-50/70"
+										data-delivery-row
+										data-search={searchText}
+										data-status={d.status}
+										data-driver={d.assigned_to ?? 'unassigned'}
+									>
+										<td class="px-5 py-3.5">
+											<p class="font-semibold text-slate-900">{d.customer_name}</p>
+											{d.customer_phone && (
+												<p class="text-xs text-slate-500">{d.customer_phone}</p>
+											)}
+											{d.sales && (
+												<p class="mt-0.5 font-mono text-[11px] text-kaja-primary">
+													Venta #{d.sales.folio}
+												</p>
+											)}
+										</td>
+										<td class="max-w-xs px-5 py-3.5 text-slate-600">
+											<p class="truncate">{d.address}</p>
+											{d.notes && (
+												<p class="truncate text-xs text-slate-400">{d.notes}</p>
+											)}
+										</td>
+										<td class="whitespace-nowrap px-5 py-3.5 text-xs text-slate-600">
+											{items.length > 0 ? (
+												<span class="inline-flex rounded-full bg-slate-100 px-2.5 py-0.5 font-semibold text-slate-700">
+													{items.length} {items.length === 1 ? 'producto' : 'productos'}
+												</span>
+											) : (
+												<span class="text-slate-400">Sin detalle</span>
+											)}
+										</td>
+										<td class="whitespace-nowrap px-5 py-3.5 text-slate-700">{driverName}</td>
+										<td class="whitespace-nowrap px-5 py-3.5">
+											<span class={`inline-flex rounded-full border px-2.5 py-0.5 text-xs font-semibold ${statusClass[d.status]}`}>
+												{statusLabel[d.status]}
+											</span>
+										</td>
+										<td class="whitespace-nowrap px-5 py-3.5 text-xs tabular-nums text-slate-500">
+											<p>{formatDateTime(d.created_at)}</p>
+											{d.delivered_at && (
+												<p class="mt-0.5 text-[11px] text-emerald-700">
+													Entregado: {formatDateTime(d.delivered_at)}
+												</p>
+											)}
+										</td>
+										<td class="whitespace-nowrap px-5 py-3.5 text-right">
+											<div class="inline-flex items-center gap-2">
+												<button
+													type="button"
+													class="rounded-lg border border-kaja-primary/30 bg-kaja-primary/5 px-3 py-1.5 text-xs font-semibold text-kaja-primary hover:bg-kaja-primary/10"
+													data-detail-btn
+													data-delivery={JSON.stringify({ ...d, driver_name: driverName })}
+												>
+													Ver detalle
+												</button>
+												{canAssign && (
+													<button
+														type="button"
+														class="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:border-kaja-primary hover:text-kaja-primary"
+														data-manage-btn
+														data-id={d.id}
+														data-status={d.status}
+														data-driver={d.assigned_to ?? ''}
+														data-notes={d.notes ?? ''}
+														data-name={d.customer_name}
+														data-items={JSON.stringify(items)}
+													>
+														Gestionar
+													</button>
+												)}
+											</div>
+										</td>
+									</tr>
+								);
+							})}
+						</tbody>
+					</table>
+				</div>
+
+				<div id="deliveries-empty" class={`px-6 py-12 text-center ${deliveries.length > 0 ? 'hidden' : ''}`}>
+					<p class="text-sm font-semibold text-slate-700">No hay entregas para mostrar</p>
+				</div>
+			</section>
+		</>
 	)}
+
+	<!-- Modal: Ver detalle (todos los roles) -->
+	<div id="detail-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[1px]">
+		<div class="flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl bg-white shadow-xl">
+			<div class="flex items-start justify-between gap-4 border-b border-slate-100 px-6 py-4">
+				<div>
+					<div class="flex flex-wrap items-center gap-2">
+						<h2 id="d-title" class="text-lg font-bold text-slate-900">Detalle de entrega</h2>
+						<span id="d-status"></span>
+					</div>
+					<p id="d-meta" class="mt-0.5 text-xs text-slate-500"></p>
+				</div>
+				<button
+					type="button"
+					data-close="detail-modal"
+					class="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+					aria-label="Cerrar detalle"
+				>
+					<svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+						<path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+					</svg>
+				</button>
+			</div>
+			<div id="d-body" class="flex-1 space-y-4 overflow-y-auto px-6 py-5 text-sm"></div>
+			<div class="flex justify-end gap-2 border-t border-slate-100 bg-slate-50/60 px-6 py-3.5">
+				<button type="button" data-close="detail-modal" class="rounded-xl bg-kaja-primary px-4 py-2 text-sm font-semibold text-white hover:bg-kaja-primary-light">
+					Cerrar
+				</button>
+			</div>
+		</div>
+	</div>
 
 	<!-- Modal: Nuevo pedido -->
 	{canCreate && (
 		<div id="create-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[1px]">
-			<div class="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl">
-				<h2 class="text-lg font-bold text-slate-900">Nuevo pedido a domicilio</h2>
-				<form id="create-form" class="mt-4 space-y-3.5">
-					<div>
-						<label for="c-name" class="mb-1 block text-xs font-semibold text-slate-700">Cliente *</label>
-						<input id="c-name" required maxlength="120" class="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm" />
+			<div class="flex max-h-[92vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl bg-white shadow-xl">
+				<div class="border-b border-slate-100 px-6 py-4">
+					<h2 class="text-lg font-bold text-slate-900">Nuevo pedido a domicilio</h2>
+				</div>
+				<form id="create-form" class="flex-1 space-y-3.5 overflow-y-auto px-6 py-4">
+					{activeCustomers.length > 0 && (
+						<div>
+							<label for="c-customer" class="mb-1 block text-xs font-semibold text-slate-700">Cliente registrado (opcional)</label>
+							<select id="c-customer" class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm">
+								<option value="">Capturar cliente nuevo</option>
+								{activeCustomers.map((cust) => (
+									<option
+										value={cust.id}
+										data-name={cust.full_name}
+										data-phone={cust.phone ?? ''}
+										data-address={cust.address ?? ''}
+										data-notes={cust.notes ?? ''}
+									>
+										{cust.full_name}{cust.phone ? ` · ${cust.phone}` : ''}
+									</option>
+								))}
+							</select>
+						</div>
+					)}
+
+					<div class="grid gap-3 sm:grid-cols-2">
+						<div>
+							<label for="c-name" class="mb-1 block text-xs font-semibold text-slate-700">Nombre del cliente *</label>
+							<input id="c-name" required maxlength="120" class="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm" />
+						</div>
+						<div>
+							<label for="c-phone" class="mb-1 block text-xs font-semibold text-slate-700">Teléfono</label>
+							<input id="c-phone" maxlength="40" placeholder="Ej. 55 1234 5678" class="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm" />
+						</div>
 					</div>
-					<div>
-						<label for="c-phone" class="mb-1 block text-xs font-semibold text-slate-700">Teléfono</label>
-						<input id="c-phone" maxlength="40" class="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm" />
-					</div>
+
 					<div>
 						<label for="c-address" class="mb-1 block text-xs font-semibold text-slate-700">Dirección *</label>
 						<textarea id="c-address" rows="2" required maxlength="300" class="w-full resize-none rounded-xl border border-slate-300 px-3.5 py-2 text-sm"></textarea>
 					</div>
-					{recentSales.length > 0 && (
-						<div>
-							<label for="c-sale" class="mb-1 block text-xs font-semibold text-slate-700">Venta asociada (opcional)</label>
-							<select id="c-sale" class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm">
-								<option value="">Sin vincular</option>
-								{recentSales.map((s) => (
-									<option value={s.id}>Venta #{s.folio}</option>
-								))}
-							</select>
-						</div>
-					)}
-					{canAssign && (
-						<div>
-							<label for="c-driver" class="mb-1 block text-xs font-semibold text-slate-700">Repartidor (opcional)</label>
-							<select id="c-driver" class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm">
-								<option value="">Sin asignar</option>
-								{drivers.map((dr) => (
-									<option value={dr.id}>{dr.full_name || dr.username || dr.email}</option>
-								))}
-							</select>
-						</div>
-					)}
+
+					<label id="save-customer-wrap" class="flex items-center gap-2 text-xs text-slate-600">
+						<input type="checkbox" id="c-save-customer" class="h-4 w-4 rounded border-slate-300 text-kaja-primary focus:ring-kaja-primary" />
+						Guardar en el catálogo de clientes
+					</label>
+
+					<div class="grid gap-3 sm:grid-cols-2">
+						{recentSales.length > 0 && (
+							<div>
+								<label for="c-sale" class="mb-1 block text-xs font-semibold text-slate-700">Venta asociada (opcional)</label>
+								<select id="c-sale" class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm">
+									<option value="">Sin vincular</option>
+									{recentSales.map((s) => (
+										<option value={s.id}>
+											#{s.folio} · {formatCurrency(s.total)} · {formatDateTime(s.created_at)}
+										</option>
+									))}
+								</select>
+							</div>
+						)}
+						{canAssign && (
+							<div>
+								<label for="c-driver" class="mb-1 block text-xs font-semibold text-slate-700">Repartidor (opcional)</label>
+								<select id="c-driver" class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm">
+									<option value="">Sin asignar</option>
+									{drivers.map((dr) => (
+										<option value={dr.id}>{dr.full_name || dr.username || dr.email}</option>
+									))}
+								</select>
+							</div>
+						)}
+					</div>
+
 					<div>
 						<label for="c-notes" class="mb-1 block text-xs font-semibold text-slate-700">Notas / Referencias</label>
-						<input id="c-notes" maxlength="400" class="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm" />
+						<input id="c-notes" maxlength="400" placeholder="Ej. Portón negro, dejar con vigilancia..." class="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm" />
 					</div>
+
+					<!-- Productos a entregar -->
+					<div class="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+						<div class="mb-2 flex items-center justify-between gap-2">
+							<p class="text-xs font-semibold uppercase tracking-wider text-slate-600">Productos a entregar</p>
+							<span class="text-[11px] text-slate-400">Opcional si vinculas una venta</span>
+						</div>
+
+						{activeProducts.length > 0 && (
+							<div class="mb-2">
+								<select id="item-catalog-pick" aria-label="Elegir producto del catálogo" class="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs">
+									<option value="">Elegir del catálogo (opcional)...</option>
+									{activeProducts.map((p) => (
+										<option value={p.id} data-name={p.name} data-unit={p.unit}>
+											{p.name} ({p.unit})
+										</option>
+									))}
+								</select>
+							</div>
+						)}
+
+						<div class="grid grid-cols-12 gap-2">
+							<input
+								id="item-name"
+								type="text"
+								maxlength="160"
+								placeholder="Nombre del producto"
+								class="col-span-6 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
+							/>
+							<input
+								id="item-qty"
+								type="number"
+								min="0.001"
+								step="any"
+								value="1"
+								aria-label="Cantidad"
+								class="col-span-2 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs"
+							/>
+							<input
+								id="item-unit"
+								type="text"
+								maxlength="20"
+								value="pza"
+								aria-label="Unidad"
+								class="col-span-2 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs"
+							/>
+							<button
+								type="button"
+								id="add-item-btn"
+								class="col-span-2 rounded-lg bg-slate-800 px-2 py-1.5 text-xs font-semibold text-white hover:bg-slate-900"
+							>
+								Agregar
+							</button>
+						</div>
+
+						<ul id="items-list" class="mt-2.5 space-y-1.5"></ul>
+						<p id="items-empty" class="mt-2 text-center text-[11px] text-slate-400">
+							Si vinculas una venta y no agregas productos aquí, se copiarán automáticamente de la venta.
+						</p>
+					</div>
+
 					<p id="c-error" class="hidden rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700"></p>
 					<div class="flex justify-end gap-2 pt-2">
 						<button type="button" data-close="create-modal" class="rounded-xl border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700">Cancelar</button>
-						<button type="submit" class="rounded-xl bg-kaja-primary px-4 py-2 text-sm font-semibold text-white hover:bg-kaja-primary-light">Crear pedido</button>
+						<button type="submit" id="create-submit-btn" class="rounded-xl bg-kaja-primary px-4 py-2 text-sm font-semibold text-white hover:bg-kaja-primary-light">Crear pedido</button>
 					</div>
 				</form>
 			</div>
@@ -320,28 +597,98 @@ const statusClass: Record<DeliveryRow['status'], string> = {
 	<!-- Modal: Gestionar entrega -->
 	{canAssign && (
 		<div id="manage-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[1px]">
-			<div class="w-full max-w-sm rounded-2xl bg-white p-6 shadow-xl">
-				<h2 id="m-title" class="text-lg font-bold text-slate-900">Gestionar entrega</h2>
-				<form id="manage-form" class="mt-4 space-y-4">
+			<div class="flex max-h-[92vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl bg-white shadow-xl">
+				<div class="border-b border-slate-100 px-6 py-4">
+					<h2 id="m-title" class="text-lg font-bold text-slate-900">Gestionar entrega</h2>
+				</div>
+				<form id="manage-form" class="flex-1 space-y-4 overflow-y-auto px-6 py-4">
 					<input type="hidden" id="m-id" />
-					<div>
-						<label for="m-driver" class="mb-1 block text-xs font-semibold text-slate-700">Repartidor</label>
-						<select id="m-driver" class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm">
-							<option value="">Sin asignar</option>
-							{drivers.map((dr) => (
-								<option value={dr.id}>{dr.full_name || dr.username || dr.email}</option>
-							))}
-						</select>
+					<div class="grid gap-3 sm:grid-cols-2">
+						<div>
+							<label for="m-driver" class="mb-1 block text-xs font-semibold text-slate-700">Repartidor</label>
+							<select id="m-driver" class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm">
+								<option value="">Sin asignar</option>
+								{drivers.map((dr) => (
+									<option value={dr.id}>{dr.full_name || dr.username || dr.email}</option>
+								))}
+							</select>
+						</div>
+						<div>
+							<label for="m-status" class="mb-1 block text-xs font-semibold text-slate-700">Estado</label>
+							<select id="m-status" class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm">
+								<option value="pendiente">Pendiente</option>
+								<option value="en_camino">En camino</option>
+								<option value="entregado">Entregado</option>
+								<option value="cancelado">Cancelado</option>
+							</select>
+						</div>
 					</div>
 					<div>
-						<label for="m-status" class="mb-1 block text-xs font-semibold text-slate-700">Estado</label>
-						<select id="m-status" class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm">
-							<option value="pendiente">Pendiente</option>
-							<option value="en_camino">En camino</option>
-							<option value="entregado">Entregado</option>
-							<option value="cancelado">Cancelado</option>
-						</select>
+						<label for="m-notes" class="mb-1 block text-xs font-semibold text-slate-700">Notas / Referencias</label>
+						<textarea id="m-notes" rows="2" maxlength="400" class="w-full resize-none rounded-xl border border-slate-300 px-3.5 py-2 text-sm"></textarea>
 					</div>
+
+					<!-- Productos a entregar (solo editable si no está finalizada/cancelada) -->
+					<div id="m-items-section" class="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+						<div class="mb-2 flex items-center justify-between gap-2">
+							<p class="text-xs font-semibold uppercase tracking-wider text-slate-600">Productos a entregar</p>
+							<span id="m-items-lock" class="hidden text-[11px] font-medium text-slate-500">Solo lectura</span>
+						</div>
+
+						<div id="m-items-editor">
+							{activeProducts.length > 0 && (
+								<div class="mb-2">
+									<select id="m-item-catalog-pick" aria-label="Elegir producto del catálogo" class="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs">
+										<option value="">Elegir del catálogo (opcional)...</option>
+										{activeProducts.map((p) => (
+											<option value={p.id} data-name={p.name} data-unit={p.unit}>
+												{p.name} ({p.unit})
+											</option>
+										))}
+									</select>
+								</div>
+							)}
+							<div class="grid grid-cols-12 gap-2">
+								<input
+									id="m-item-name"
+									type="text"
+									maxlength="160"
+									placeholder="Nombre del producto"
+									class="col-span-6 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
+								/>
+								<input
+									id="m-item-qty"
+									type="number"
+									min="0.001"
+									step="any"
+									value="1"
+									aria-label="Cantidad"
+									class="col-span-2 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs"
+								/>
+								<input
+									id="m-item-unit"
+									type="text"
+									maxlength="20"
+									value="pza"
+									aria-label="Unidad"
+									class="col-span-2 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs"
+								/>
+								<button
+									type="button"
+									id="m-add-item-btn"
+									class="col-span-2 rounded-lg bg-slate-800 px-2 py-1.5 text-xs font-semibold text-white hover:bg-slate-900"
+								>
+									Agregar
+								</button>
+							</div>
+						</div>
+
+						<ul id="m-items-list" class="mt-2.5 space-y-1.5"></ul>
+						<p id="m-items-empty" class="mt-2 text-center text-[11px] text-slate-400">
+							Sin productos registrados en esta entrega.
+						</p>
+					</div>
+
 					<p id="m-error" class="hidden rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700"></p>
 					<div class="flex justify-end gap-2">
 						<button type="button" data-close="manage-modal" class="rounded-xl border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700">Cancelar</button>
@@ -353,6 +700,29 @@ const statusClass: Record<DeliveryRow['status'], string> = {
 	)}
 
 	<script>
+		import { escapeHtml as esc, sanitizePhoneHref } from '../lib/http';
+
+		const STATUS_LABELS: Record<string, string> = {
+			pendiente: 'Pendiente',
+			en_camino: 'En camino',
+			entregado: 'Entregado',
+			cancelado: 'Cancelado',
+		};
+		const STATUS_BADGE: Record<string, string> = {
+			pendiente: 'border-amber-200 bg-amber-50 text-amber-800',
+			en_camino: 'border-sky-200 bg-sky-50 text-sky-700',
+			entregado: 'border-emerald-200 bg-emerald-50 text-emerald-700',
+			cancelado: 'border-slate-200 bg-slate-100 text-slate-600',
+		};
+
+		const fmtDate = (iso?: string | null) => {
+			if (!iso) return 'N/D';
+			return new Intl.DateTimeFormat('es-MX', {
+				dateStyle: 'short',
+				timeStyle: 'short',
+			}).format(new Date(iso));
+		};
+
 		const open = (id: string) => {
 			const el = document.getElementById(id);
 			el?.classList.remove('hidden');
@@ -370,32 +740,255 @@ const statusClass: Record<DeliveryRow['status'], string> = {
 				if (btn.dataset.close) close(btn.dataset.close);
 			});
 		});
+		document.addEventListener('keydown', (e) => {
+			if (e.key === 'Escape') {
+				close('detail-modal');
+				close('create-modal');
+				close('manage-modal');
+			}
+		});
+		['detail-modal', 'create-modal', 'manage-modal'].forEach((id) => {
+			const el = document.getElementById(id);
+			el?.addEventListener('click', (e) => {
+				if (e.target === el) close(id);
+			});
+		});
+
+		// Filtros tabla
+		const fSearch = document.getElementById('f-search') as HTMLInputElement | null;
+		const fStatus = document.getElementById('f-status') as HTMLSelectElement | null;
+		const fDriver = document.getElementById('f-driver') as HTMLSelectElement | null;
+		const rows = Array.from(document.querySelectorAll<HTMLTableRowElement>('[data-delivery-row]'));
+		const countEl = document.getElementById('deliveries-count');
+		const emptyEl = document.getElementById('deliveries-empty');
+
+		function applyFilters() {
+			const q = (fSearch?.value ?? '').trim().toLowerCase();
+			const st = fStatus?.value ?? 'all';
+			const dr = fDriver?.value ?? 'all';
+			let visible = 0;
+
+			for (const row of rows) {
+				const ok =
+					(!q || (row.dataset.search ?? '').includes(q)) &&
+					(st === 'all' || row.dataset.status === st) &&
+					(dr === 'all' || row.dataset.driver === dr);
+				row.classList.toggle('hidden', !ok);
+				if (ok) visible++;
+			}
+			if (countEl) countEl.textContent = `${visible} ${visible === 1 ? 'entrega' : 'entregas'}`;
+			emptyEl?.classList.toggle('hidden', visible > 0);
+		}
+
+		fSearch?.addEventListener('input', applyFilters);
+		fStatus?.addEventListener('change', applyFilters);
+		fDriver?.addEventListener('change', applyFilters);
+
+		// Modal Ver detalle
+		const dTitle = document.getElementById('d-title');
+		const dStatus = document.getElementById('d-status');
+		const dMeta = document.getElementById('d-meta');
+		const dBody = document.getElementById('d-body');
+
+		document.querySelectorAll<HTMLButtonElement>('[data-detail-btn]').forEach((btn) => {
+			btn.addEventListener('click', () => {
+				const d = JSON.parse(btn.dataset.delivery ?? '{}');
+				const items = Array.isArray(d.delivery_items) ? d.delivery_items : [];
+				const st = String(d.status ?? 'pendiente');
+				const phoneHref = sanitizePhoneHref(d.customer_phone);
+				const mapUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(String(d.address ?? ''))}`;
+
+				if (dTitle) dTitle.textContent = d.customer_name || 'Detalle de entrega';
+				if (dStatus) {
+					dStatus.innerHTML = `<span class="inline-flex rounded-full border px-2.5 py-0.5 text-xs font-semibold ${STATUS_BADGE[st] ?? STATUS_BADGE.pendiente}">${esc(STATUS_LABELS[st] ?? st)}</span>`;
+				}
+				if (dMeta) {
+					const parts = [`Creado: ${fmtDate(d.created_at)}`];
+					if (d.driver_name) parts.push(`Repartidor: ${d.driver_name}`);
+					if (d.sales?.folio) parts.push(`Venta #${d.sales.folio}`);
+					dMeta.textContent = parts.join(' · ');
+				}
+
+				if (dBody) {
+					const itemsHtml =
+						items.length > 0
+							? items
+									.map(
+										(i: { product_name: string; quantity: number; unit: string; notes?: string | null }) =>
+											`<tr>
+												<td class="px-4 py-2.5 font-medium text-slate-900">
+													${esc(i.product_name)}
+													${i.notes ? `<p class="text-[11px] font-normal text-slate-500">${esc(i.notes)}</p>` : ''}
+												</td>
+												<td class="whitespace-nowrap px-4 py-2.5 text-right font-mono text-xs tabular-nums text-slate-700">
+													${esc(i.quantity)} ${esc(i.unit || 'pza')}
+												</td>
+											</tr>`
+									)
+									.join('')
+							: `<tr><td colspan="2" class="px-4 py-5 text-center text-xs text-slate-500">Sin productos especificados para esta entrega.</td></tr>`;
+
+					dBody.innerHTML = `
+						<div class="rounded-xl border border-slate-200 bg-slate-50/70 p-4 text-xs">
+							<p class="font-semibold uppercase tracking-wider text-slate-500">Destino</p>
+							<p class="mt-1.5 text-sm font-medium text-slate-900">${esc(d.address)}</p>
+							<div class="mt-2 flex flex-wrap items-center gap-4">
+								${phoneHref ? `<a href="${esc(phoneHref)}" class="font-semibold text-kaja-primary hover:underline">Llamar: ${esc(d.customer_phone)}</a>` : d.customer_phone ? `<span class="text-slate-600">Tel: ${esc(d.customer_phone)}</span>` : ''}
+								<a href="${esc(mapUrl)}" target="_blank" rel="noopener noreferrer" class="font-semibold text-sky-700 hover:underline">Abrir en mapa</a>
+							</div>
+							${d.notes ? `<p class="mt-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-slate-700"><strong>Notas:</strong> ${esc(d.notes)}</p>` : ''}
+							${d.delivered_at ? `<p class="mt-2 font-semibold text-emerald-700">Entregado el ${esc(fmtDate(d.delivered_at))}</p>` : ''}
+						</div>
+
+						<div>
+							<h3 class="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">
+								Productos a entregar (${items.length})
+							</h3>
+							<div class="overflow-hidden rounded-xl border border-slate-200">
+								<table class="min-w-full divide-y divide-slate-200 text-sm">
+									<thead class="bg-slate-50 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+										<tr>
+											<th class="px-4 py-2.5">Producto</th>
+											<th class="px-4 py-2.5 text-right">Cantidad</th>
+										</tr>
+									</thead>
+									<tbody class="divide-y divide-slate-100">${itemsHtml}</tbody>
+								</table>
+							</div>
+						</div>
+					`;
+				}
+
+				open('detail-modal');
+			});
+		});
+
+		// Selector de cliente registrado en Nuevo pedido
+		const customerSelect = document.getElementById('c-customer') as HTMLSelectElement | null;
+		const saveCustomerWrap = document.getElementById('save-customer-wrap');
+		const saveCustomerCheck = document.getElementById('c-save-customer') as HTMLInputElement | null;
+
+		customerSelect?.addEventListener('change', () => {
+			const opt = customerSelect.selectedOptions[0];
+			const hasCustomer = Boolean(customerSelect.value);
+			saveCustomerWrap?.classList.toggle('hidden', hasCustomer);
+			if (hasCustomer && saveCustomerCheck) saveCustomerCheck.checked = false;
+			if (!hasCustomer) return;
+
+			(document.getElementById('c-name') as HTMLInputElement).value = opt?.dataset.name ?? '';
+			(document.getElementById('c-phone') as HTMLInputElement).value = opt?.dataset.phone ?? '';
+			(document.getElementById('c-address') as HTMLTextAreaElement).value = opt?.dataset.address ?? '';
+			(document.getElementById('c-notes') as HTMLInputElement).value = opt?.dataset.notes ?? '';
+		});
+
+		// Constructor de productos a entregar
+		interface DraftItem {
+			product_id: string | null;
+			product_name: string;
+			quantity: number;
+			unit: string;
+		}
+		const draftItems: DraftItem[] = [];
+		const catalogPick = document.getElementById('item-catalog-pick') as HTMLSelectElement | null;
+		const itemNameInput = document.getElementById('item-name') as HTMLInputElement | null;
+		const itemQtyInput = document.getElementById('item-qty') as HTMLInputElement | null;
+		const itemUnitInput = document.getElementById('item-unit') as HTMLInputElement | null;
+		const itemsList = document.getElementById('items-list');
+		const itemsEmpty = document.getElementById('items-empty');
+
+		const renderDraftItems = () => {
+			if (!itemsList) return;
+			itemsEmpty?.classList.toggle('hidden', draftItems.length > 0);
+			itemsList.innerHTML = draftItems
+				.map(
+					(it, idx) =>
+						`<li class="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs">
+							<span class="truncate font-medium text-slate-800">${esc(it.product_name)}</span>
+							<span class="flex shrink-0 items-center gap-2">
+								<span class="font-mono font-semibold text-slate-600">${esc(it.quantity)} ${esc(it.unit)}</span>
+								<button type="button" data-remove-item="${idx}" class="rounded px-1.5 py-0.5 text-red-600 hover:bg-red-50" aria-label="Quitar producto">×</button>
+							</span>
+						</li>`
+				)
+				.join('');
+			itemsList.querySelectorAll<HTMLButtonElement>('[data-remove-item]').forEach((btn) => {
+				btn.addEventListener('click', () => {
+					const idx = Number(btn.dataset.removeItem);
+					if (Number.isInteger(idx) && idx >= 0) {
+						draftItems.splice(idx, 1);
+						renderDraftItems();
+					}
+				});
+			});
+		};
+
+		catalogPick?.addEventListener('change', () => {
+			const opt = catalogPick.selectedOptions[0];
+			if (!catalogPick.value || !opt) return;
+			if (itemNameInput) itemNameInput.value = opt.dataset.name ?? '';
+			if (itemUnitInput) itemUnitInput.value = opt.dataset.unit ?? 'pza';
+		});
+
+		document.getElementById('add-item-btn')?.addEventListener('click', () => {
+			const name = (itemNameInput?.value ?? '').trim();
+			const qty = Number(itemQtyInput?.value ?? 0);
+			const unit = (itemUnitInput?.value ?? 'pza').trim() || 'pza';
+			if (!name || !Number.isFinite(qty) || qty <= 0) return;
+
+			const pickedId = catalogPick?.value || null;
+			draftItems.push({
+				product_id: pickedId,
+				product_name: name,
+				quantity: Math.round(qty * 1000) / 1000,
+				unit,
+			});
+			if (itemNameInput) itemNameInput.value = '';
+			if (itemQtyInput) itemQtyInput.value = '1';
+			if (catalogPick) catalogPick.value = '';
+			renderDraftItems();
+		});
 
 		document.getElementById('create-form')?.addEventListener('submit', async (e) => {
 			e.preventDefault();
 			const err = document.getElementById('c-error');
+			const submitBtn = document.getElementById('create-submit-btn') as HTMLButtonElement | null;
 			err?.classList.add('hidden');
-			const res = await fetch('/api/deliveries', {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({
-					customer_name: (document.getElementById('c-name') as HTMLInputElement).value.trim(),
-					customer_phone: (document.getElementById('c-phone') as HTMLInputElement).value.trim() || null,
-					address: (document.getElementById('c-address') as HTMLTextAreaElement).value.trim(),
-					sale_id: (document.getElementById('c-sale') as HTMLSelectElement | null)?.value || null,
-					assigned_to: (document.getElementById('c-driver') as HTMLSelectElement | null)?.value || null,
-					notes: (document.getElementById('c-notes') as HTMLInputElement).value.trim() || null,
-				}),
-			});
-			const payload = await res.json().catch(() => ({}));
-			if (!res.ok) {
+			if (submitBtn) submitBtn.disabled = true;
+
+			try {
+				const selectedCustomerId = customerSelect?.value || null;
+				const res = await fetch('/api/deliveries', {
+					method: 'POST',
+					headers: { 'Content-Type': 'application/json' },
+					body: JSON.stringify({
+						customer_id: selectedCustomerId,
+						save_customer: !selectedCustomerId && Boolean(saveCustomerCheck?.checked),
+						customer_name: (document.getElementById('c-name') as HTMLInputElement).value.trim(),
+						customer_phone: (document.getElementById('c-phone') as HTMLInputElement).value.trim() || null,
+						address: (document.getElementById('c-address') as HTMLTextAreaElement).value.trim(),
+						sale_id: (document.getElementById('c-sale') as HTMLSelectElement | null)?.value || null,
+						assigned_to: (document.getElementById('c-driver') as HTMLSelectElement | null)?.value || null,
+						notes: (document.getElementById('c-notes') as HTMLInputElement).value.trim() || null,
+						items: draftItems,
+					}),
+				});
+				const payload = await res.json().catch(() => ({}));
+				if (!res.ok) {
+					if (err) {
+						err.textContent = payload?.error || 'Error al crear el pedido.';
+						err.classList.remove('hidden');
+					}
+					return;
+				}
+				window.location.reload();
+			} catch {
 				if (err) {
-					err.textContent = payload?.error || 'Error al crear el pedido.';
+					err.textContent = 'Error de conexión con el servidor.';
 					err.classList.remove('hidden');
 				}
-				return;
+			} finally {
+				if (submitBtn) submitBtn.disabled = false;
 			}
-			window.location.reload();
 		});
 
 		const ALLOWED_TRANSITIONS: Record<string, string[]> = {
@@ -404,6 +997,71 @@ const statusClass: Record<DeliveryRow['status'], string> = {
 			entregado: [],
 			cancelado: [],
 		};
+
+		let manageItems: DraftItem[] = [];
+		let manageItemsEditable = true;
+		const mCatalogPick = document.getElementById('m-item-catalog-pick') as HTMLSelectElement | null;
+		const mItemName = document.getElementById('m-item-name') as HTMLInputElement | null;
+		const mItemQty = document.getElementById('m-item-qty') as HTMLInputElement | null;
+		const mItemUnit = document.getElementById('m-item-unit') as HTMLInputElement | null;
+		const mItemsList = document.getElementById('m-items-list');
+		const mItemsEmpty = document.getElementById('m-items-empty');
+		const mItemsEditor = document.getElementById('m-items-editor');
+		const mItemsLock = document.getElementById('m-items-lock');
+
+		const renderManageItems = () => {
+			if (!mItemsList) return;
+			mItemsEmpty?.classList.toggle('hidden', manageItems.length > 0);
+			mItemsList.innerHTML = manageItems
+				.map(
+					(it, idx) =>
+						`<li class="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs">
+							<span class="truncate font-medium text-slate-800">${esc(it.product_name)}</span>
+							<span class="flex shrink-0 items-center gap-2">
+								<span class="font-mono font-semibold text-slate-600">${esc(it.quantity)} ${esc(it.unit)}</span>
+								${manageItemsEditable ? `<button type="button" data-m-remove-item="${idx}" class="rounded px-1.5 py-0.5 text-red-600 hover:bg-red-50" aria-label="Quitar producto">×</button>` : ''}
+							</span>
+						</li>`
+				)
+				.join('');
+			if (manageItemsEditable) {
+				mItemsList.querySelectorAll<HTMLButtonElement>('[data-m-remove-item]').forEach((btn) => {
+					btn.addEventListener('click', () => {
+						const idx = Number(btn.dataset.mRemoveItem);
+						if (Number.isInteger(idx) && idx >= 0) {
+							manageItems.splice(idx, 1);
+							renderManageItems();
+						}
+					});
+				});
+			}
+		};
+
+		mCatalogPick?.addEventListener('change', () => {
+			const opt = mCatalogPick.selectedOptions[0];
+			if (!mCatalogPick.value || !opt) return;
+			if (mItemName) mItemName.value = opt.dataset.name ?? '';
+			if (mItemUnit) mItemUnit.value = opt.dataset.unit ?? 'pza';
+		});
+
+		document.getElementById('m-add-item-btn')?.addEventListener('click', () => {
+			if (!manageItemsEditable) return;
+			const name = (mItemName?.value ?? '').trim();
+			const qty = Number(mItemQty?.value ?? 0);
+			const unit = (mItemUnit?.value ?? 'pza').trim() || 'pza';
+			if (!name || !Number.isFinite(qty) || qty <= 0) return;
+
+			manageItems.push({
+				product_id: mCatalogPick?.value || null,
+				product_name: name,
+				quantity: Math.round(qty * 1000) / 1000,
+				unit,
+			});
+			if (mItemName) mItemName.value = '';
+			if (mItemQty) mItemQty.value = '1';
+			if (mCatalogPick) mCatalogPick.value = '';
+			renderManageItems();
+		});
 
 		document.querySelectorAll<HTMLButtonElement>('[data-manage-btn]').forEach((btn) => {
 			btn.addEventListener('click', () => {
@@ -415,7 +1073,23 @@ const statusClass: Record<DeliveryRow['status'], string> = {
 				});
 				(document.getElementById('m-id') as HTMLInputElement).value = btn.dataset.id ?? '';
 				(document.getElementById('m-driver') as HTMLSelectElement).value = btn.dataset.driver ?? '';
+				(document.getElementById('m-notes') as HTMLTextAreaElement).value = btn.dataset.notes ?? '';
 				statusSelect.value = currentStatus;
+
+				manageItemsEditable = currentStatus !== 'entregado' && currentStatus !== 'cancelado';
+				const parsed = JSON.parse(btn.dataset.items ?? '[]');
+				manageItems = Array.isArray(parsed)
+					? parsed.map((i: { product_id?: string | null; product_name?: string; quantity?: number; unit?: string }) => ({
+							product_id: i.product_id ?? null,
+							product_name: String(i.product_name ?? '').trim(),
+							quantity: Number(i.quantity ?? 1),
+							unit: String(i.unit ?? 'pza').trim() || 'pza',
+					  }))
+					: [];
+				mItemsEditor?.classList.toggle('hidden', !manageItemsEditable);
+				mItemsLock?.classList.toggle('hidden', manageItemsEditable);
+				renderManageItems();
+
 				document.getElementById('m-error')?.classList.add('hidden');
 				const title = document.getElementById('m-title');
 				if (title) title.textContent = `Entrega: ${btn.dataset.name ?? ''}`;
@@ -427,14 +1101,19 @@ const statusClass: Record<DeliveryRow['status'], string> = {
 			e.preventDefault();
 			const err = document.getElementById('m-error');
 			err?.classList.add('hidden');
+			const body: Record<string, unknown> = {
+				id: (document.getElementById('m-id') as HTMLInputElement).value,
+				assigned_to: (document.getElementById('m-driver') as HTMLSelectElement).value || null,
+				status: (document.getElementById('m-status') as HTMLSelectElement).value,
+				notes: (document.getElementById('m-notes') as HTMLTextAreaElement).value.trim() || null,
+			};
+			if (manageItemsEditable) {
+				body.items = manageItems;
+			}
 			const res = await fetch('/api/deliveries', {
 				method: 'PATCH',
 				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({
-					id: (document.getElementById('m-id') as HTMLInputElement).value,
-					assigned_to: (document.getElementById('m-driver') as HTMLSelectElement).value || null,
-					status: (document.getElementById('m-status') as HTMLSelectElement).value,
-				}),
+				body: JSON.stringify(body),
 			});
 			const payload = await res.json().catch(() => ({}));
 			if (!res.ok) {

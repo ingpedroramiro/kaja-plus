@@ -19,6 +19,7 @@ const PROTECTED_PREFIXES = [
 	'/caja',
 	'/ventas',
 	'/entregas',
+	'/clientes',
 	'/reportes',
 	'/api/profile',
 ];
@@ -34,6 +35,7 @@ const CSRF_PROTECTED_PREFIXES = [
 	'/api/sales',
 	'/api/cash-register',
 	'/api/deliveries',
+	'/api/customers',
 ];
 const SECURITY_HEADERS: Record<string, string> = {
 	'X-Content-Type-Options': 'nosniff',

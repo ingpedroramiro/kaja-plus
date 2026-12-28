@@ -1,5 +1,6 @@
 import type { APIRoute } from 'astro';
-import { json, requireRole } from '../../lib/http';
+import { canManageAllCashRegisters, canOperateCashRegister } from '../../lib/auth';
+import { json, mapPgErrorStatus, requireRole } from '../../lib/http';
 
 const requireCashAccess = (locals: App.Locals) =>
 	requireRole(locals, ['admin', 'cajero'], 'Solo administrador o cajero pueden operar caja.');
@@ -8,16 +9,28 @@ export const GET: APIRoute = async ({ locals }) => {
 	const authErr = requireCashAccess(locals);
 	if (authErr) return authErr;
 
-	const { data, error } = await locals.supabase
+	const isAdmin = canManageAllCashRegisters(locals.profile?.role);
+	const selectCols = isAdmin
+		? 'id, opened_by, opened_at, opening_amount, closed_by, closed_at, expected_amount, counted_amount, difference, status, profiles:opened_by(full_name, username, email), closed_by_profile:profiles!cash_registers_closed_by_fkey(full_name, username, email)'
+		: 'id, opened_by, opened_at, opening_amount, closed_by, closed_at, expected_amount, counted_amount, difference, status';
+
+	let query = locals.supabase
 		.from('cash_registers')
-		.select(
-			'id, opened_by, opened_at, opening_amount, closed_by, closed_at, expected_amount, counted_amount, difference, status, profiles:opened_by(full_name, username, email)'
-		)
+		.select(selectCols)
 		.order('opened_at', { ascending: false })
 		.limit(30);
 
+	if (!isAdmin) {
+		query = query.eq('opened_by', locals.user!.id);
+	}
+
+	const { data, error } = await query;
+
 	if (error) {
-		return json({ error: 'No se pudieron cargar los turnos de caja.' }, 500);
+		return json(
+			{ error: 'No se pudieron cargar los turnos de caja.' },
+			mapPgErrorStatus(error.code)
+		);
 	}
 
 	return json({ ok: true, registers: data ?? [] }, 200);
@@ -59,7 +72,14 @@ export const POST: APIRoute = async ({ request, locals }) => {
 			.single();
 
 		if (error) {
-			return json({ error: 'No se pudo abrir la caja.' }, 500);
+			const status = mapPgErrorStatus(error.code);
+			const message =
+				status === 403
+					? 'No tienes permiso para abrir una caja.'
+					: status === 409
+						? 'Ya tienes una caja abierta. Ciérrala antes de abrir otra.'
+						: 'No se pudo abrir la caja.';
+			return json({ error: message }, status);
 		}
 
 		return json({ ok: true, register: data }, 201);
@@ -89,7 +109,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
 		if (regErr || !reg) {
 			return json({ error: 'Caja no encontrada.' }, 404);
 		}
-		if (reg.opened_by !== locals.user!.id && locals.profile?.role !== 'admin') {
+		if (!canOperateCashRegister(locals.profile?.role, locals.user!.id, reg.opened_by)) {
 			return json({ error: 'No tienes permiso para registrar movimientos en esta caja.' }, 403);
 		}
 		if (reg.status !== 'abierta') {
@@ -109,10 +129,16 @@ export const POST: APIRoute = async ({ request, locals }) => {
 			.single();
 
 		if (error) {
-			if (error.code === '42501') {
-				return json({ error: 'No tienes permiso para registrar movimientos en esta caja.' }, 403);
-			}
-			return json({ error: 'No se pudo registrar el movimiento de efectivo.' }, 500);
+			const status = mapPgErrorStatus(error.code);
+			return json(
+				{
+					error:
+						status === 403
+							? 'No tienes permiso para registrar movimientos en esta caja.'
+							: 'No se pudo registrar el movimiento de efectivo.',
+				},
+				status
+			);
 		}
 
 		return json({ ok: true, movement: data }, 201);
@@ -136,7 +162,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
 		if (regErr || !reg) {
 			return json({ error: 'Caja no encontrada.' }, 404);
 		}
-		if (reg.opened_by !== locals.user!.id && locals.profile?.role !== 'admin') {
+		if (!canOperateCashRegister(locals.profile?.role, locals.user!.id, reg.opened_by)) {
 			return json({ error: 'No tienes permiso para cerrar esta caja.' }, 403);
 		}
 		if (reg.status !== 'abierta') {
@@ -155,6 +181,20 @@ export const POST: APIRoute = async ({ request, locals }) => {
 				.select('type, amount')
 				.eq('cash_register_id', registerId),
 		]);
+
+		if (cashSalesRes.error || movementsRes.error) {
+			const errCode = cashSalesRes.error?.code ?? movementsRes.error?.code;
+			const status = mapPgErrorStatus(errCode);
+			return json(
+				{
+					error:
+						status === 403
+							? 'No tienes permiso para leer las ventas o movimientos de esta caja.'
+							: 'No se pudieron calcular las ventas o movimientos para cerrar la caja.',
+				},
+				status
+			);
+		}
 
 		const cashSalesTotal = (cashSalesRes.data ?? []).reduce((sum, s) => {
 			const payments = Array.isArray(s.sale_payments) ? s.sale_payments : [];
@@ -194,7 +234,16 @@ export const POST: APIRoute = async ({ request, locals }) => {
 			.maybeSingle();
 
 		if (closeErr) {
-			return json({ error: 'No se pudo cerrar el turno de caja.' }, 500);
+			const status = mapPgErrorStatus(closeErr.code);
+			return json(
+				{
+					error:
+						status === 403
+							? 'No tienes permiso para cerrar esta caja.'
+							: 'No se pudo cerrar el turno de caja.',
+				},
+				status
+			);
 		}
 		if (!closed) {
 			return json({ error: 'Esta caja ya fue cerrada previamente.' }, 409);

@@ -27,6 +27,28 @@ export function canUsePos(role?: string | null): boolean {
 	return role === 'admin' || role === 'cajero';
 }
 
+export function canUseCashRegister(role?: string | null): boolean {
+	return role === 'admin' || role === 'cajero';
+}
+
+export function canManageAllCashRegisters(role?: string | null): boolean {
+	return role === 'admin';
+}
+
+export function canOperateCashRegister(
+	role?: string | null,
+	userId?: string | null,
+	openedBy?: string | null
+): boolean {
+	if (!role || !userId || !openedBy) return false;
+	if (role === 'admin') return true;
+	return role === 'cajero' && openedBy === userId;
+}
+
+export function canManageCustomers(role?: string | null): boolean {
+	return role === 'admin' || role === 'cajero' || role === 'almacen';
+}
+
 export const LOGIN_ERROR_MESSAGES = {
 	missing_fields: 'Ingresa tu usuario o correo electrónico y contraseña.',
 	invalid_credentials: 'Usuario, correo o contraseña incorrectos.',

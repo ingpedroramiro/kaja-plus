@@ -24,6 +24,12 @@ import {
 	getTimeZoneOffset,
 } from '../src/lib/format.ts';
 import {
+	canManageAllCashRegisters,
+	canManageCustomers,
+	canOperateCashRegister,
+	canUseCashRegister,
+} from '../src/lib/auth.ts';
+import {
 	getCachedProfile,
 	invalidateProfileCache,
 	setCachedProfile,
@@ -184,16 +190,53 @@ describe('Verificaciones estáticas de regresión de seguridad y SOLID', () => {
 		assert.match(code, /isValidDateParam/);
 	});
 
-	test('deliveries.ts valida transiciones y aísla por assigned_to', () => {
+	test('deliveries.ts valida transiciones, delivery_items, teléfono y aísla por assigned_to', () => {
 		const code = readSrc('src/pages/api/deliveries.ts');
 		assert.match(code, /ALLOWED_TRANSITIONS/);
 		assert.match(code, /\.eq\('assigned_to',\s*locals\.user!\.id\)/);
+		assert.match(code, /delivery_items/);
+		assert.match(code, /customer_id/);
+		assert.match(code, /PHONE_REGEX/);
+		assert.match(code, /entregado.*cancelado/);
 	});
 
-	test('cash-register.ts valida titularidad y cierre atómico por status abierta', () => {
+	test('customers.ts valida roles, PHONE_REGEX, mapPgErrorStatus y baja lógica', () => {
+		const code = readSrc('src/pages/api/customers.ts');
+		assert.match(code, /requireRole\(/);
+		assert.match(code, /'admin',\s*'cajero',\s*'almacen'/);
+		assert.match(code, /PHONE_REGEX/);
+		assert.match(code, /mapPgErrorStatus/);
+		assert.match(code, /is_active/);
+		assert.doesNotMatch(code, /function\s+json\s*\(/);
+
+		assert.equal(canManageCustomers('admin'), true);
+		assert.equal(canManageCustomers('cajero'), true);
+		assert.equal(canManageCustomers('almacen'), true);
+		assert.equal(canManageCustomers('repartidor'), false);
+		assert.equal(canManageCustomers(null), false);
+	});
+
+	test('cash-register.ts valida titularidad, alcance por rol y cierre atómico por status abierta', () => {
 		const code = readSrc('src/pages/api/cash-register.ts');
-		assert.match(code, /opened_by\s*!==\s*locals\.user!\.id/);
+		assert.match(code, /canOperateCashRegister\(locals\.profile\?\.role,\s*locals\.user!\.id,\s*reg\.opened_by\)/);
+		assert.match(code, /\.eq\('opened_by',\s*locals\.user!\.id\)/);
+		assert.match(code, /cashSalesRes\.error\s*\|\|\s*movementsRes\.error/);
 		assert.match(code, /\.eq\('status',\s*'abierta'\)\s*\.select\('\*'\)\s*\.maybeSingle\(\)/);
+
+		assert.equal(canUseCashRegister('admin'), true);
+		assert.equal(canUseCashRegister('cajero'), true);
+		assert.equal(canUseCashRegister('almacen'), false);
+		assert.equal(canUseCashRegister('repartidor'), false);
+
+		assert.equal(canManageAllCashRegisters('admin'), true);
+		assert.equal(canManageAllCashRegisters('cajero'), false);
+
+		assert.equal(canOperateCashRegister('admin', 'u1', 'u2'), true);
+		assert.equal(canOperateCashRegister('cajero', 'u1', 'u1'), true);
+		assert.equal(canOperateCashRegister('cajero', 'u1', 'u2'), false);
+		assert.equal(canOperateCashRegister('almacen', 'u1', 'u1'), false);
+		assert.equal(canOperateCashRegister('repartidor', 'u1', 'u1'), false);
+		assert.equal(canOperateCashRegister('cajero', null, 'u1'), false);
 	});
 
 	test('login.ts unifica error para evitar enumeración de cuentas', () => {
@@ -206,6 +249,7 @@ describe('Verificaciones estáticas de regresión de seguridad y SOLID', () => {
 			'src/pages/api/admin/users.ts',
 			'src/pages/api/cash-register.ts',
 			'src/pages/api/categories.ts',
+			'src/pages/api/customers.ts',
 			'src/pages/api/deliveries.ts',
 			'src/pages/api/inventory.ts',
 			'src/pages/api/products.ts',

@@ -33,6 +33,7 @@ Cada fase desbloquea la siguiente y se puede ir marcando conforme se completa y 
 | Inventario y Movimientos (`/inventario`) | ✅ | Solo lectura | ✅ | ❌ |
 | Punto de Venta (`/pos`) | ✅ | ✅ | ❌ | ❌ |
 | Cortes de Caja y Ventas (`/caja`, `/ventas`) | ✅ | Propias / Turno | ❌ | ❌ |
+| Clientes (`/clientes`) | ✅ | ✅ | ✅ | ❌ |
 | Entregas y Pedidos (`/entregas`) | ✅ | Crear / Ver | Preparar | Asignadas |
 | Reportes (`/reportes`) | ✅ | ❌ | Stock bajo | ❌ |
 
@@ -176,6 +177,7 @@ Cada fase desbloquea la siguiente y se puede ir marcando conforme se completa y 
 - [x] Tabla `public.deliveries`:
   - `id uuid primary key default gen_random_uuid()`
   - `sale_id uuid references public.sales(id)`
+  - `customer_id uuid references public.customers(id)`
   - `customer_name text not null`
   - `customer_phone text`
   - `address text not null`
@@ -184,11 +186,14 @@ Cada fase desbloquea la siguiente y se puede ir marcando conforme se completa y 
   - `status text not null default 'pendiente' check (status in ('pendiente', 'en_camino', 'entregado', 'cancelado'))`
   - `delivered_at timestamptz`
   - `created_at`, `updated_at`
+- [x] Tabla `public.customers` (baja lógica `is_active`, RLS para `admin`, `cajero` y `almacen`).
+- [x] Tabla `public.delivery_items` (lista de productos a entregar; copia automática desde `sale_items` al vincular venta o captura manual).
 
 ### UI y API
+- [x] `src/pages/clientes.astro` + `src/pages/api/customers.ts`: directorio de clientes con búsqueda, filtros y baja lógica.
 - [x] `src/pages/entregas.astro`:
-  - Vista de **administración/almacén:** crear pedido, asignar repartidor, monitorear estado.
-  - Vista móvil simple para **`repartidor`:** ver solo sus entregas asignadas y cambiar estado (`en_camino` → `entregado`).
+  - Vista de **administración/almacén:** crear pedido (selector de cliente o alta rápida), productos a entregar, filtros/búsqueda, asignar repartidor, editar notas/productos y monitorear estado.
+  - Vista móvil simple para **`repartidor`:** ver solo sus entregas asignadas, detalle de productos, enlace a mapa y cambiar estado (`en_camino` → `entregado`).
 
 ---
 
