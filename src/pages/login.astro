@@ -8,7 +8,11 @@ const initialIdentifier =
 	Astro.url.searchParams.get('identifier') ?? Astro.url.searchParams.get('email') ?? '';
 ---
 
-<Layout title="Kaja+ | Iniciar sesión">
+<Layout
+	title="Kaja+ | Iniciar sesión"
+	ogTitle="Kaja+ | Punto de Venta e Inventarios"
+	description="Ventas claras. Inventario al día. Controla punto de venta, cortes de caja, inventario, compras y entregas en un solo lugar."
+>
 	<main class="grid min-h-screen bg-white transition-colors duration-150 dark:bg-slate-950 lg:grid-cols-12">
 		<!-- Panel visual izquierdo: minimalista geométrico con movimiento visible -->
 		<section

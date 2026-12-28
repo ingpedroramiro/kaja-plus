@@ -3,13 +3,24 @@ import '../styles/global.css';
 
 interface Props {
 	title?: string;
+	ogTitle?: string;
 	description?: string;
+	ogImage?: string;
 }
 
 const {
 	title = 'Kaja+ | Punto de Venta e Inventarios',
-	description = 'Sistema de punto de venta e inventarios Kaja+',
+	ogTitle,
+	description = 'Ventas claras. Inventario al día. Controla punto de venta, cortes de caja, inventario, compras y entregas en un solo lugar.',
+	ogImage = '/og-image.jpg',
 } = Astro.props;
+
+const siteOrigin = Astro.url.origin;
+const canonicalUrl = new URL(Astro.url.pathname, siteOrigin).toString();
+const absoluteOgImage = ogImage.startsWith('http')
+	? ogImage
+	: new URL(ogImage, siteOrigin).toString();
+const resolvedOgTitle = ogTitle ?? title;
 ---
 
 <!doctype html>
@@ -18,9 +29,36 @@ const {
 		<meta charset="UTF-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1.0" />
 		<meta name="description" content={description} />
+		<meta name="theme-color" content="#1E3EAA" />
+		<link rel="canonical" href={canonicalUrl} />
+
+		<!-- Open Graph (WhatsApp, Facebook, LinkedIn, Slack, Telegram) -->
+		<meta property="og:type" content="website" />
+		<meta property="og:locale" content="es_MX" />
+		<meta property="og:site_name" content="Kaja+" />
+		<meta property="og:title" content={resolvedOgTitle} />
+		<meta property="og:description" content={description} />
+		<meta property="og:url" content={canonicalUrl} />
+		<meta property="og:image" content={absoluteOgImage} />
+		<meta property="og:image:secure_url" content={absoluteOgImage} />
+		<meta property="og:image:type" content="image/jpeg" />
+		<meta property="og:image:width" content="1200" />
+		<meta property="og:image:height" content="630" />
+		<meta property="og:image:alt" content="Kaja+ — Punto de Venta e Inventarios" />
+
+		<!-- Twitter / X Card -->
+		<meta name="twitter:card" content="summary_large_image" />
+		<meta name="twitter:title" content={resolvedOgTitle} />
+		<meta name="twitter:description" content={description} />
+		<meta name="twitter:image" content={absoluteOgImage} />
+
 		<link
 			rel="icon"
 			type="image/png"
+			href="/logos/paleta-04-azul-cobalto-ambar-oro/icono-app-oscuro.png"
+		/>
+		<link
+			rel="apple-touch-icon"
 			href="/logos/paleta-04-azul-cobalto-ambar-oro/icono-app-oscuro.png"
 		/>
 		<script is:inline>

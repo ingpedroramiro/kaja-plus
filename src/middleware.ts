@@ -6,7 +6,7 @@ import {
 } from './lib/profile-cache';
 import { createSupabaseServerClient } from './lib/supabase';
 
-const STATIC_PREFIXES = ['/_astro/', '/logos/', '/favicon.'];
+const STATIC_PREFIXES = ['/_astro/', '/logos/', '/favicon.', '/og-image.'];
 
 const PROTECTED_PREFIXES = [
 	'/dashboard',
