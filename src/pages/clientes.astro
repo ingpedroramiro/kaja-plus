@@ -21,12 +21,43 @@ const pageParam = Number(Astro.url.searchParams.get('page') ?? '1');
 const currentPage = Number.isInteger(pageParam) && pageParam > 0 ? pageParam : 1;
 const rangeFrom = (currentPage - 1) * PAGE_SIZE;
 const rangeTo = rangeFrom + PAGE_SIZE - 1;
+const searchQuery = Astro.url.searchParams.get('q')?.trim() ?? '';
+const rawStatusParam = Astro.url.searchParams.get('status')?.trim() ?? 'all';
+const statusParam =
+	rawStatusParam === 'active' || rawStatusParam === 'inactive' ? rawStatusParam : 'all';
+const hasActiveFilters = Boolean(searchQuery || statusParam !== 'all');
 
-const { data: customersData, count: totalCount, error } = await Astro.locals.supabase
+let customersQuery = Astro.locals.supabase
 	.from('customers')
 	.select('id, full_name, phone, address, notes, is_active, created_at, updated_at', { count: 'exact' })
 	.order('full_name', { ascending: true })
 	.range(rangeFrom, rangeTo);
+
+if (statusParam === 'active') {
+	customersQuery = customersQuery.eq('is_active', true);
+} else if (statusParam === 'inactive') {
+	customersQuery = customersQuery.eq('is_active', false);
+}
+
+if (searchQuery) {
+	const safeQ = searchQuery.replace(/[%_(),]/g, '').trim();
+	if (safeQ) {
+		customersQuery = customersQuery.or(
+			`full_name.ilike.%${safeQ}%,phone.ilike.%${safeQ}%,address.ilike.%${safeQ}%,notes.ilike.%${safeQ}%`
+		);
+	}
+}
+
+const [customersRes, totalAllRes, activeAllRes] = await Promise.all([
+	customersQuery,
+	Astro.locals.supabase.from('customers').select('id', { count: 'exact', head: true }),
+	Astro.locals.supabase
+		.from('customers')
+		.select('id', { count: 'exact', head: true })
+		.eq('is_active', true),
+]);
+
+const { data: customersData, count: filteredCount, error } = customersRes;
 
 interface CustomerRow {
 	id: string;
@@ -40,9 +71,10 @@ interface CustomerRow {
 }
 
 const customers = (customersData ?? []) as unknown as CustomerRow[];
-const totalCustomers = totalCount ?? customers.length;
-const activeCount = customers.filter((c) => c.is_active).length;
-const inactiveCount = customers.length - activeCount;
+const totalFiltered = filteredCount ?? customers.length;
+const totalCustomersAll = totalAllRes.count ?? totalFiltered;
+const activeCount = activeAllRes.count ?? 0;
+const inactiveCount = Math.max(0, totalCustomersAll - activeCount);
 ---
 
 <AppLayout title="Kaja+ | Clientes" pageTitle="Clientes">
@@ -84,7 +116,7 @@ const inactiveCount = customers.length - activeCount;
 	<section class="mb-6 grid gap-4 sm:grid-cols-3">
 		<div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
 			<p class="text-xs font-medium uppercase tracking-wider text-slate-500">Total</p>
-			<p class="mt-2 text-3xl font-bold text-slate-900 tabular-nums">{customers.length}</p>
+			<p class="mt-2 text-3xl font-bold text-slate-900 tabular-nums">{totalCustomersAll}</p>
 		</div>
 		<div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
 			<p class="text-xs font-medium uppercase tracking-wider text-slate-500">Activos</p>
@@ -96,25 +128,35 @@ const inactiveCount = customers.length - activeCount;
 		</div>
 	</section>
 
-	<!-- Filtros -->
-	<section class="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+	<!-- Filtros en servidor -->
+	<form method="GET" action="/clientes" class="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
 		<div class="flex flex-wrap items-center gap-2">
 			<input
 				type="search"
 				id="f-search"
+				name="q"
+				value={searchQuery}
 				placeholder="Buscar por nombre, teléfono o dirección..."
 				class="w-72 max-w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm focus:border-kaja-primary focus:outline-none focus:ring-2 focus:ring-kaja-primary/20"
 			/>
-			<select id="f-status" aria-label="Filtrar por estado" class="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm">
-				<option value="all">Todos los estados</option>
-				<option value="active">Activos</option>
-				<option value="inactive">Inactivos</option>
+			<select id="f-status" name="status" aria-label="Filtrar por estado" class="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm">
+				<option value="all" selected={statusParam === 'all'}>Todos los estados</option>
+				<option value="active" selected={statusParam === 'active'}>Activos</option>
+				<option value="inactive" selected={statusParam === 'inactive'}>Inactivos</option>
 			</select>
+			<button type="submit" class="rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800">
+				Filtrar
+			</button>
+			{hasActiveFilters && (
+				<a href="/clientes" class="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">
+					Limpiar
+				</a>
+			)}
 		</div>
 		<span id="customers-count" class="text-xs font-medium text-slate-500">
-			{customers.length} {customers.length === 1 ? 'cliente' : 'clientes'}
+			{totalFiltered} {totalFiltered === 1 ? 'cliente' : 'clientes'}
 		</span>
-	</section>
+	</form>
 
 	<!-- Tabla -->
 	<section class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
@@ -239,9 +281,13 @@ const inactiveCount = customers.length - activeCount;
 	<Pagination
 		page={currentPage}
 		pageSize={PAGE_SIZE}
-		totalItems={totalCustomers}
+		totalItems={totalFiltered}
 		basePath="/clientes"
 		itemLabel="clientes"
+		extraParams={{
+			q: searchQuery || undefined,
+			status: statusParam !== 'all' ? statusParam : undefined,
+		}}
 	/>
 
 	<!-- Modal: Historial de cliente -->
@@ -294,11 +340,6 @@ const inactiveCount = customers.length - activeCount;
 	<script>
 		import { escapeHtml as esc } from '../lib/http';
 
-		const fSearch = document.getElementById('f-search') as HTMLInputElement | null;
-		const fStatus = document.getElementById('f-status') as HTMLSelectElement | null;
-		const rows = Array.from(document.querySelectorAll<HTMLTableRowElement>('[data-customer-row]'));
-		const countEl = document.getElementById('customers-count');
-		const emptyEl = document.getElementById('customers-empty');
 		const toastEl = document.getElementById('toast');
 
 		let toastTimer: number | undefined;
@@ -311,32 +352,6 @@ const inactiveCount = customers.length - activeCount;
 			window.clearTimeout(toastTimer);
 			toastTimer = window.setTimeout(() => toastEl.classList.add('hidden'), 2600);
 		};
-
-		function applyFilters() {
-			const q = (fSearch?.value ?? '').trim().toLowerCase();
-			const st = fStatus?.value ?? 'all';
-			let visible = 0;
-
-			for (const row of rows) {
-				const matchesQ = !q || (row.dataset.search ?? '').includes(q);
-				const matchesSt = st === 'all' || row.dataset.status === st;
-				const ok = matchesQ && matchesSt;
-				row.classList.toggle('hidden', !ok);
-				if (ok) visible++;
-			}
-			if (countEl) countEl.textContent = `${visible} ${visible === 1 ? 'cliente' : 'clientes'}`;
-			emptyEl?.classList.toggle('hidden', visible > 0);
-		}
-
-		fSearch?.addEventListener('input', applyFilters);
-		fStatus?.addEventListener('change', applyFilters);
-
-		// Prefiltro por URL (?q=...) al navegar desde Entregas
-		const initialQuery = new URLSearchParams(window.location.search).get('q')?.trim();
-		if (initialQuery && fSearch) {
-			fSearch.value = initialQuery;
-			applyFilters();
-		}
 
 		const modal = document.getElementById('customer-modal');
 		const modalTitle = document.getElementById('modal-title');
@@ -436,8 +451,16 @@ const inactiveCount = customers.length - activeCount;
 			entregado: 'Entregado',
 			cancelado: 'Cancelado',
 		};
+		const PAYMENT_LABELS: Record<string, string> = {
+			efectivo: 'Efectivo',
+			tarjeta: 'Tarjeta',
+			transferencia: 'Transferencia',
+			mixto: 'Mixto',
+		};
 		const fmtMoney = (n: number) =>
-			new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' }).format(n);
+			new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' }).format(
+				Number.isFinite(n) ? n : 0
+			);
 		const fmtDate = (iso?: string | null) => {
 			if (!iso) return 'N/D';
 			return new Intl.DateTimeFormat('es-MX', { dateStyle: 'short', timeStyle: 'short' }).format(
@@ -475,41 +498,125 @@ const inactiveCount = customers.length - activeCount;
 						}
 						return;
 					}
+					const sales = Array.isArray(payload?.sales) ? payload.sales : [];
 					const deliveries = Array.isArray(payload?.deliveries) ? payload.deliveries : [];
-					if (deliveries.length === 0) {
+					if (sales.length === 0 && deliveries.length === 0) {
 						if (hBody) {
-							hBody.innerHTML = '<p class="py-8 text-center text-xs text-slate-500">Este cliente aún no tiene entregas registradas.</p>';
+							hBody.innerHTML = '<p class="py-8 text-center text-xs text-slate-500">Este cliente aún no tiene ventas ni entregas registradas.</p>';
 						}
 						return;
 					}
+
+					const salesHtml =
+						sales.length === 0
+							? '<p class="rounded-xl border border-dashed border-slate-200 px-3.5 py-4 text-center text-xs text-slate-500">Sin ventas en mostrador registradas.</p>'
+							: sales
+									.map(
+										(s: {
+											folio?: number;
+											total?: number;
+											payment_method?: string;
+											status?: string;
+											created_at?: string;
+											sale_items?: Array<{
+												product_name?: string;
+												quantity?: number;
+												line_total?: number;
+											}>;
+										}) => {
+											const items = Array.isArray(s.sale_items) ? s.sale_items : [];
+											const itemsSummary =
+												items.length > 0
+													? items
+															.map((i) => `${esc(i.quantity)} x ${esc(i.product_name)}`)
+															.join(', ')
+													: 'Sin detalle de productos';
+											const methodLabel =
+												PAYMENT_LABELS[String(s.payment_method ?? '')] ??
+												String(s.payment_method ?? 'N/D');
+											const folioStr = s.folio !== undefined && s.folio !== null ? String(s.folio) : '';
+											const folioLink = folioStr
+												? `<a href="/ventas?folio=${encodeURIComponent(folioStr)}" class="font-mono font-semibold text-kaja-primary hover:underline">Venta #${esc(folioStr)}</a>`
+												: '<span class="font-semibold text-slate-700">Venta</span>';
+											const cancelledBadge =
+												s.status === 'cancelada'
+													? '<span class="rounded-full border border-red-200 bg-red-50 px-2 py-0.5 text-[10px] font-semibold text-red-700">Cancelada</span>'
+													: '';
+											return `<div class="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 text-xs">
+												<div class="flex flex-wrap items-center justify-between gap-2">
+													<div class="flex flex-wrap items-center gap-2">
+														${folioLink}
+														<span class="text-slate-500">· ${esc(fmtDate(s.created_at))}</span>
+														${cancelledBadge}
+													</div>
+													<span class="font-mono font-bold text-slate-900 tabular-nums">${esc(fmtMoney(Number(s.total ?? 0)))}</span>
+												</div>
+												<p class="mt-1 text-slate-600">Pago: ${esc(methodLabel)}</p>
+												<p class="mt-1 text-slate-500">${itemsSummary}</p>
+											</div>`;
+										}
+									)
+									.join('');
+
+					const deliveriesHtml =
+						deliveries.length === 0
+							? '<p class="rounded-xl border border-dashed border-slate-200 px-3.5 py-4 text-center text-xs text-slate-500">Sin entregas a domicilio registradas.</p>'
+							: deliveries
+									.map(
+										(d: {
+											status?: string;
+											created_at?: string;
+											delivered_at?: string | null;
+											address?: string;
+											sales?: { folio?: number; total?: number } | null;
+											delivery_items?: Array<{
+												product_name?: string;
+												quantity?: number;
+												unit?: string;
+											}>;
+										}) => {
+											const items = Array.isArray(d.delivery_items) ? d.delivery_items : [];
+											const saleInfo = d.sales?.folio
+												? `<a href="/ventas?folio=${encodeURIComponent(String(d.sales.folio))}" class="font-mono font-semibold text-kaja-primary hover:underline">Venta #${esc(d.sales.folio)} (${esc(fmtMoney(Number(d.sales.total ?? 0)))})</a>`
+												: '<span class="text-amber-700">Sin venta vinculada</span>';
+											const itemsSummary =
+												items.length > 0
+													? items
+															.map((i) => `${esc(i.quantity)} ${esc(i.unit || 'pza')} ${esc(i.product_name)}`)
+															.join(', ')
+													: 'Sin detalle de productos';
+											return `<div class="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 text-xs">
+												<div class="flex flex-wrap items-center justify-between gap-2">
+													<span class="font-semibold text-slate-900">${esc(STATUS_LABELS[String(d.status ?? '')] ?? d.status)} · ${esc(fmtDate(d.created_at))}</span>
+													${saleInfo}
+												</div>
+												<p class="mt-1 text-slate-600">${esc(d.address)}</p>
+												<p class="mt-1 text-slate-500">${itemsSummary}</p>
+												${d.delivered_at ? `<p class="mt-1 text-emerald-700">Entregado: ${esc(fmtDate(d.delivered_at))}</p>` : ''}
+											</div>`;
+										}
+									)
+									.join('');
+
 					if (hBody) {
-						hBody.innerHTML = deliveries
-							.map((d: {
-								status?: string;
-								created_at?: string;
-								delivered_at?: string | null;
-								address?: string;
-								sales?: { folio?: number; total?: number } | null;
-								delivery_items?: Array<{ product_name?: string; quantity?: number; unit?: string }>;
-							}) => {
-								const items = Array.isArray(d.delivery_items) ? d.delivery_items : [];
-								const saleInfo = d.sales?.folio
-									? `<span class="font-mono font-semibold text-kaja-primary">Venta #${esc(d.sales.folio)} (${fmtMoney(Number(d.sales.total ?? 0))})</span>`
-									: '<span class="text-amber-700">Sin venta vinculada</span>';
-								const itemsSummary = items.length > 0
-									? items.map((i) => `${esc(i.quantity)} ${esc(i.unit || 'pza')} ${esc(i.product_name)}`).join(', ')
-									: 'Sin detalle de productos';
-								return `<div class="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 text-xs">
-									<div class="flex flex-wrap items-center justify-between gap-2">
-										<span class="font-semibold text-slate-900">${esc(STATUS_LABELS[String(d.status ?? '')] ?? d.status)} · ${esc(fmtDate(d.created_at))}</span>
-										${saleInfo}
+						hBody.innerHTML = `
+							<div class="space-y-5">
+								<section class="space-y-2">
+									<div class="flex items-center justify-between">
+										<h3 class="text-xs font-bold uppercase tracking-wider text-slate-600">Ventas en mostrador</h3>
+										<span class="rounded-full bg-kaja-primary/10 px-2 py-0.5 text-[11px] font-semibold text-kaja-primary">${esc(sales.length)}</span>
 									</div>
-									<p class="mt-1 text-slate-600">${esc(d.address)}</p>
-									<p class="mt-1 text-slate-500">${itemsSummary}</p>
-									${d.delivered_at ? `<p class="mt-1 text-emerald-700">Entregado: ${esc(fmtDate(d.delivered_at))}</p>` : ''}
-								</div>`;
-							})
-							.join('');
+									<div class="space-y-2">${salesHtml}</div>
+								</section>
+								<section class="space-y-2">
+									<div class="flex items-center justify-between">
+										<h3 class="text-xs font-bold uppercase tracking-wider text-slate-600">Entregas a domicilio</h3>
+										<span class="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700">${esc(deliveries.length)}</span>
+									</div>
+									<div class="space-y-2">${deliveriesHtml}</div>
+								</section>
+							</div>
+						`;
 					}
 				} catch {
 					if (hBody) {

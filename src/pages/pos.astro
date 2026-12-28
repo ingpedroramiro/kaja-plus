@@ -24,7 +24,7 @@ if (!canUsePos(profile?.role)) {
 
 const cashierName = profile?.full_name?.trim() || profile?.username || user.email || 'Cajero';
 
-const [productsRes, categoriesRes, businessSettings] = await Promise.all([
+const [productsRes, categoriesRes, businessSettings, openCashRes, customersRes] = await Promise.all([
 	Astro.locals.supabase
 		.from('products')
 		.select('id, category_id, sku, barcode, name, unit, sale_price, stock, min_stock, is_active, categories(id, name)')
@@ -36,6 +36,18 @@ const [productsRes, categoriesRes, businessSettings] = await Promise.all([
 		.eq('is_active', true)
 		.order('name', { ascending: true }),
 	getBusinessSettings(Astro.locals.supabase),
+	Astro.locals.supabase
+		.from('cash_registers')
+		.select('id, opening_amount, opened_at')
+		.eq('opened_by', user.id)
+		.eq('status', 'abierta')
+		.maybeSingle(),
+	Astro.locals.supabase
+		.from('customers')
+		.select('id, full_name, phone, address, notes')
+		.eq('is_active', true)
+		.order('full_name', { ascending: true })
+		.limit(300),
 ]);
 
 interface PosProduct {
@@ -52,8 +64,18 @@ interface PosProduct {
 	categories?: { id: string; name: string } | null;
 }
 
+interface PosCustomer {
+	id: string;
+	full_name: string;
+	phone: string | null;
+	address: string | null;
+	notes: string | null;
+}
+
 const products = (productsRes.data ?? []) as unknown as PosProduct[];
 const categories = categoriesRes.data ?? [];
+const openCashRegister = openCashRes.data ?? null;
+const customers = (customersRes.data ?? []) as unknown as PosCustomer[];
 const serializedProducts = safeJsonForScript(
 	products.map((p) => ({
 		id: p.id,
@@ -67,9 +89,51 @@ const serializedProducts = safeJsonForScript(
 		min_stock: Number(p.min_stock ?? 0),
 	}))
 );
+const serializedCustomers = safeJsonForScript(
+	customers.map((c) => ({
+		id: c.id,
+		full_name: c.full_name,
+		phone: c.phone ?? '',
+		address: c.address ?? '',
+		notes: c.notes ?? '',
+	}))
+);
 ---
 
 <AppLayout title="Kaja+ | Punto de Venta" pageTitle="Punto de Venta">
+	{!openCashRegister && (
+		<div class="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950 shadow-xs print:hidden">
+			<div class="flex items-center gap-2.5">
+				<span class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-amber-200/70 text-amber-900">
+					<svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+						<path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m9-.75a9 9 0 11-18 0 9 9 0 0118 0zm-9 3.75h.008v.008H12v-.008z" />
+					</svg>
+				</span>
+				<div>
+					<p class="font-semibold">No tienes una caja abierta en este turno</p>
+					<p class="text-xs text-amber-800">
+						Abre tu turno para que las ventas en efectivo se vinculen automáticamente a tu corte de caja.
+					</p>
+				</div>
+			</div>
+			<div class="flex flex-wrap items-center gap-2">
+				<button
+					type="button"
+					id="open-quick-cash-btn"
+					class="rounded-xl bg-kaja-accent px-3.5 py-2 text-xs font-bold text-slate-950 shadow-xs transition hover:brightness-95"
+				>
+					Abrir caja ahora
+				</button>
+				<a
+					href="/caja"
+					class="rounded-xl border border-amber-300 bg-white px-3 py-2 text-xs font-semibold text-amber-900 transition hover:bg-amber-100/60"
+				>
+					Ir a Caja
+				</a>
+			</div>
+		</div>
+	)}
+
 	<!-- Área principal POS (oculta al imprimir ticket) -->
 	<div class="grid gap-5 lg:grid-cols-12 print:hidden">
 		<!-- Catálogo y buscador -->
@@ -189,19 +253,55 @@ const serializedProducts = safeJsonForScript(
 		<!-- Panel de carrito -->
 		<aside class="lg:col-span-5 xl:col-span-4">
 			<div class="sticky top-20 flex max-h-[calc(100vh-6.5rem)] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
-				<div class="flex items-center justify-between border-b border-slate-100 px-5 py-4">
+				<div class="flex items-center justify-between gap-2 border-b border-slate-100 px-5 py-4">
 					<div>
 						<h2 class="text-base font-bold text-slate-900">Carrito de venta</h2>
 						<p id="cart-items-count" class="text-xs text-slate-500">0 artículos</p>
 					</div>
-					<button
-						type="button"
-						id="clear-cart-btn"
-						disabled
-						class="rounded-lg px-2.5 py-1 text-xs font-semibold text-slate-500 transition hover:bg-red-50 hover:text-red-700 disabled:cursor-not-allowed disabled:opacity-40"
+					<div class="flex items-center gap-1.5">
+						<button
+							type="button"
+							id="open-holds-btn"
+							class="hidden rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-800 transition hover:bg-amber-100"
+						>
+							En espera (0)
+						</button>
+						<button
+							type="button"
+							id="hold-cart-btn"
+							disabled
+							title="Pausar venta actual (F9)"
+							class="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-600 transition hover:border-kaja-primary hover:text-kaja-primary disabled:cursor-not-allowed disabled:opacity-40"
+						>
+							Pausar
+						</button>
+						<button
+							type="button"
+							id="clear-cart-btn"
+							disabled
+							class="rounded-lg px-2.5 py-1 text-xs font-semibold text-slate-500 transition hover:bg-red-50 hover:text-red-700 disabled:cursor-not-allowed disabled:opacity-40"
+						>
+							Limpiar
+						</button>
+					</div>
+				</div>
+
+				<!-- Selector de cliente opcional -->
+				<div class="border-b border-slate-100 bg-slate-50/50 px-4 py-2.5">
+					<label for="pos-customer" class="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+						Cliente (opcional)
+					</label>
+					<select
+						id="pos-customer"
+						class="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 focus:border-kaja-primary focus:outline-none focus:ring-2 focus:ring-kaja-primary/20"
 					>
-						Limpiar
-					</button>
+						<option value="">Cliente general / Mostrador</option>
+						{customers.map((c) => (
+							<option value={c.id}>
+								{c.full_name}{c.phone ? ` · ${c.phone}` : ''}
+							</option>
+						))}
+					</select>
 				</div>
 
 				<!-- Lista de líneas -->
@@ -227,16 +327,37 @@ const serializedProducts = safeJsonForScript(
 							<span>Subtotal</span>
 							<span id="summary-subtotal" class="font-mono font-medium tabular-nums">$0.00</span>
 						</div>
-						<div class="flex items-center justify-between gap-3 text-slate-600">
-							<label for="cart-discount" class="shrink-0">Descuento ($)</label>
-							<input
-								type="number"
-								id="cart-discount"
-								min="0"
-								step="0.01"
-								value="0"
-								class="w-28 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-right font-mono text-sm text-slate-900 tabular-nums focus:border-kaja-primary focus:outline-none focus:ring-2 focus:ring-kaja-primary/20"
-							/>
+						<div class="flex items-center justify-between gap-2 text-slate-600">
+							<div class="flex items-center gap-1.5">
+								<label for="cart-discount" class="shrink-0">Descuento</label>
+								<div class="inline-flex overflow-hidden rounded-lg border border-slate-200 bg-white text-[11px] font-bold">
+									<button
+										type="button"
+										data-discount-type="amount"
+										class="bg-kaja-primary px-2 py-0.5 text-white transition"
+									>
+										$
+									</button>
+									<button
+										type="button"
+										data-discount-type="percent"
+										class="px-2 py-0.5 text-slate-600 transition hover:text-kaja-primary"
+									>
+										%
+									</button>
+								</div>
+							</div>
+							<div class="flex items-center gap-1.5">
+								<span id="discount-equiv" class="hidden font-mono text-[11px] text-slate-400 tabular-nums"></span>
+								<input
+									type="number"
+									id="cart-discount"
+									min="0"
+									step="0.01"
+									value="0"
+									class="w-24 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-right font-mono text-sm text-slate-900 tabular-nums focus:border-kaja-primary focus:outline-none focus:ring-2 focus:ring-kaja-primary/20"
+								/>
+							</div>
 						</div>
 						<div class="flex items-center justify-between border-t border-slate-200 pt-2.5 text-lg font-bold text-slate-900">
 							<span>Total</span>
@@ -253,6 +374,9 @@ const serializedProducts = safeJsonForScript(
 						<span>Cobrar</span>
 						<span id="checkout-btn-total" class="font-mono tabular-nums">$0.00</span>
 					</button>
+					<p class="mt-2 text-center text-[11px] text-slate-400">
+						F2 Buscar · F8 Cobrar · F9 Pausar
+					</p>
 				</div>
 			</div>
 		</aside>
@@ -476,22 +600,195 @@ const serializedProducts = safeJsonForScript(
 
 			<div id="ticket-preview-content" class="max-h-72 overflow-y-auto rounded-xl border border-dashed border-slate-300 bg-slate-50 p-4 font-mono text-xs text-slate-800"></div>
 
-			<div class="mt-5 flex gap-2">
-				<button
-					type="button"
-					id="print-ticket-btn"
-					class="flex-1 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:border-kaja-primary hover:text-kaja-primary"
-				>
-					Imprimir ticket
-				</button>
+			<div class="mt-5 flex flex-col gap-2">
+				<div class="flex gap-2">
+					<button
+						type="button"
+						id="print-ticket-btn"
+						class="flex-1 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:border-kaja-primary hover:text-kaja-primary"
+					>
+						Imprimir ticket
+					</button>
+					<button
+						type="button"
+						id="create-delivery-from-sale-btn"
+						class="flex-1 rounded-xl border border-kaja-primary/30 bg-kaja-primary/5 px-4 py-2.5 text-sm font-semibold text-kaja-primary transition hover:bg-kaja-primary/10 disabled:cursor-not-allowed disabled:opacity-60"
+					>
+						Crear entrega
+					</button>
+				</div>
 				<button
 					type="button"
 					id="new-sale-btn"
-					class="flex-1 rounded-xl bg-kaja-primary px-4 py-2.5 text-sm font-bold text-white transition hover:bg-kaja-primary-light"
+					class="w-full rounded-xl bg-kaja-primary px-4 py-2.5 text-sm font-bold text-white transition hover:bg-kaja-primary-light"
 				>
 					Nueva venta
 				</button>
 			</div>
+		</div>
+	</div>
+
+	<!-- Modal: Apertura rápida de caja -->
+	<div id="quick-cash-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[1px] print:hidden">
+		<div class="w-full max-w-sm rounded-2xl bg-white p-6 shadow-xl">
+			<div class="mb-4 flex items-center justify-between">
+				<h2 class="text-lg font-bold text-slate-900">Abrir caja ahora</h2>
+				<button
+					type="button"
+					id="close-quick-cash-btn"
+					class="rounded-lg p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+					aria-label="Cerrar modal"
+				>
+					<svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+						<path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+					</svg>
+				</button>
+			</div>
+			<form id="quick-cash-form" class="space-y-4">
+				<div>
+					<label for="quick-cash-amount" class="mb-1 block text-xs font-semibold text-slate-700">
+						Fondo inicial en efectivo ($)
+					</label>
+					<input
+						type="number"
+						id="quick-cash-amount"
+						min="0"
+						step="0.01"
+						value="0"
+						required
+						class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 font-mono text-base font-semibold text-slate-900 tabular-nums focus:border-kaja-primary focus:outline-none focus:ring-2 focus:ring-kaja-primary/20"
+					/>
+				</div>
+				<p id="quick-cash-error" class="hidden rounded-lg bg-red-50 px-3 py-2 text-xs font-medium text-red-700"></p>
+				<div class="flex justify-end gap-2 pt-1">
+					<button
+						type="button"
+						id="cancel-quick-cash-btn"
+						class="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+					>
+						Cancelar
+					</button>
+					<button
+						type="submit"
+						id="submit-quick-cash-btn"
+						class="rounded-xl bg-kaja-primary px-4 py-2 text-sm font-bold text-white transition hover:bg-kaja-primary-light disabled:opacity-60"
+					>
+						Abrir caja
+					</button>
+				</div>
+			</form>
+		</div>
+	</div>
+
+	<!-- Modal: Ventas en espera -->
+	<div id="holds-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[1px] print:hidden">
+		<div class="flex max-h-[85vh] w-full max-w-md flex-col overflow-hidden rounded-2xl bg-white shadow-xl">
+			<div class="flex items-center justify-between border-b border-slate-100 px-6 py-4">
+				<h2 class="text-lg font-bold text-slate-900">Ventas en espera</h2>
+				<button
+					type="button"
+					id="close-holds-btn"
+					class="rounded-lg p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+					aria-label="Cerrar modal"
+				>
+					<svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+						<path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+					</svg>
+				</button>
+			</div>
+			<div id="holds-list" class="flex-1 space-y-2.5 overflow-y-auto px-6 py-4 text-sm"></div>
+			<div class="flex justify-end border-t border-slate-100 bg-slate-50/60 px-6 py-3">
+				<button
+					type="button"
+					id="done-holds-btn"
+					class="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+				>
+					Cerrar
+				</button>
+			</div>
+		</div>
+	</div>
+
+	<!-- Modal: Crear entrega desde venta -->
+	<div id="quick-delivery-modal" class="fixed inset-0 z-[55] hidden items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[1px] print:hidden">
+		<div class="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl">
+			<div class="mb-4 flex items-center justify-between">
+				<div>
+					<h2 class="text-lg font-bold text-slate-900">Crear entrega a domicilio</h2>
+					<p id="qd-subtitle" class="text-xs text-slate-500">Se copiarán los artículos de esta venta automáticamente.</p>
+				</div>
+				<button
+					type="button"
+					id="close-quick-delivery-btn"
+					class="rounded-lg p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+					aria-label="Cerrar modal"
+				>
+					<svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+						<path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+					</svg>
+				</button>
+			</div>
+			<form id="quick-delivery-form" class="space-y-3.5">
+				<div>
+					<label for="qd-name" class="mb-1 block text-xs font-semibold text-slate-700">Nombre del cliente *</label>
+					<input
+						type="text"
+						id="qd-name"
+						required
+						maxlength="120"
+						placeholder="Nombre completo"
+						class="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-kaja-primary focus:outline-none focus:ring-2 focus:ring-kaja-primary/20"
+					/>
+				</div>
+				<div>
+					<label for="qd-phone" class="mb-1 block text-xs font-semibold text-slate-700">Teléfono</label>
+					<input
+						type="text"
+						id="qd-phone"
+						maxlength="40"
+						placeholder="Ej. 55 1234 5678"
+						class="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-kaja-primary focus:outline-none focus:ring-2 focus:ring-kaja-primary/20"
+					/>
+				</div>
+				<div>
+					<label for="qd-address" class="mb-1 block text-xs font-semibold text-slate-700">Dirección de entrega *</label>
+					<textarea
+						id="qd-address"
+						rows="2"
+						required
+						maxlength="300"
+						placeholder="Calle, número, colonia..."
+						class="w-full resize-none rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-kaja-primary focus:outline-none focus:ring-2 focus:ring-kaja-primary/20"
+					></textarea>
+				</div>
+				<div>
+					<label for="qd-notes" class="mb-1 block text-xs font-semibold text-slate-700">Referencias / Notas</label>
+					<input
+						type="text"
+						id="qd-notes"
+						maxlength="400"
+						placeholder="Ej. Portón negro, tocar timbre..."
+						class="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-kaja-primary focus:outline-none focus:ring-2 focus:ring-kaja-primary/20"
+					/>
+				</div>
+				<p id="qd-error" class="hidden rounded-lg bg-red-50 px-3 py-2 text-xs font-medium text-red-700"></p>
+				<div class="flex justify-end gap-2 pt-1">
+					<button
+						type="button"
+						id="cancel-quick-delivery-btn"
+						class="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+					>
+						Cancelar
+					</button>
+					<button
+						type="submit"
+						id="submit-quick-delivery-btn"
+						class="rounded-xl bg-kaja-primary px-4 py-2 text-sm font-bold text-white transition hover:bg-kaja-primary-light disabled:opacity-60"
+					>
+						Guardar entrega
+					</button>
+				</div>
+			</form>
 		</div>
 	</div>
 
@@ -512,12 +809,15 @@ const serializedProducts = safeJsonForScript(
 	></div>
 
 	<script id="pos-products-data" type="application/json" set:html={serializedProducts}></script>
+	<script id="pos-customers-data" type="application/json" set:html={serializedCustomers}></script>
 	<script id="pos-cashier-data" type="application/json" set:html={safeJsonForScript(cashierName)}></script>
+	<script id="pos-user-id-data" type="application/json" set:html={safeJsonForScript(user.id)}></script>
 	<script id="pos-settings-data" type="application/json" set:html={safeJsonForScript(businessSettings)}></script>
 
 	<script>
 		import { getQuantityStep, isValidQuantityForUnit } from '../lib/catalog';
 		import { escapeHtml } from '../lib/http';
+		import { buildSaleTicketHtml } from '../lib/ticket';
 
 		interface PosProduct {
 			id: string;
@@ -531,19 +831,47 @@ const serializedProducts = safeJsonForScript(
 			min_stock: number;
 		}
 
+		interface PosCustomer {
+			id: string;
+			full_name: string;
+			phone: string;
+			address: string;
+			notes: string;
+		}
+
 		interface CartItem {
 			product: PosProduct;
 			quantity: number;
 		}
 
+		interface HeldSale {
+			id: string;
+			createdAt: string;
+			items: Array<{ productId: string; quantity: number }>;
+			discount: number;
+			discountType: 'amount' | 'percent';
+			customerId: string;
+			customerName: string | null;
+			subtotal: number;
+		}
+
 		const productsData: PosProduct[] = JSON.parse(
 			document.getElementById('pos-products-data')?.textContent ?? '[]'
+		);
+		const customersData: PosCustomer[] = JSON.parse(
+			document.getElementById('pos-customers-data')?.textContent ?? '[]'
 		);
 		const cashierName: string = JSON.parse(
 			document.getElementById('pos-cashier-data')?.textContent ?? '"Cajero"'
 		);
+		const currentUserId: string = JSON.parse(
+			document.getElementById('pos-user-id-data')?.textContent ?? '"anon"'
+		);
 		const productMap = new Map(productsData.map((p) => [p.id, p]));
+		const customerMap = new Map(customersData.map((c) => [c.id, c]));
 		const cart = new Map<string, CartItem>();
+		const HOLDS_STORAGE_KEY = `kaja-pos-holds:${currentUserId}`;
+		const MAX_HOLDS = 10;
 
 		const currency = new Intl.NumberFormat('es-MX', {
 			style: 'currency',
@@ -634,11 +962,48 @@ const serializedProducts = safeJsonForScript(
 		const cartUl = document.getElementById('cart-items-ul');
 		const cartCountEl = document.getElementById('cart-items-count');
 		const clearBtn = document.getElementById('clear-cart-btn') as HTMLButtonElement | null;
+		const holdCartBtn = document.getElementById('hold-cart-btn') as HTMLButtonElement | null;
+		const openHoldsBtn = document.getElementById('open-holds-btn') as HTMLButtonElement | null;
+		const customerSelect = document.getElementById('pos-customer') as HTMLSelectElement | null;
 		const discountInput = document.getElementById('cart-discount') as HTMLInputElement | null;
+		const discountEquivEl = document.getElementById('discount-equiv');
+		const discountTypeBtns = Array.from(
+			document.querySelectorAll<HTMLButtonElement>('[data-discount-type]')
+		);
 		const subtotalEl = document.getElementById('summary-subtotal');
 		const totalEl = document.getElementById('summary-total');
 		const checkoutBtn = document.getElementById('open-checkout-btn') as HTMLButtonElement | null;
 		const checkoutBtnTotal = document.getElementById('checkout-btn-total');
+
+		let discountType: 'amount' | 'percent' = 'amount';
+
+		function setDiscountType(next: 'amount' | 'percent') {
+			discountType = next;
+			discountTypeBtns.forEach((btn) => {
+				const active = btn.dataset.discountType === next;
+				btn.className = active
+					? 'bg-kaja-primary px-2 py-0.5 text-white transition'
+					: 'px-2 py-0.5 text-slate-600 transition hover:text-kaja-primary';
+			});
+			if (discountInput) {
+				discountInput.max = next === 'percent' ? '100' : '';
+			}
+			renderCart();
+		}
+
+		discountTypeBtns.forEach((btn) => {
+			btn.addEventListener('click', () => {
+				const type = btn.dataset.discountType === 'percent' ? 'percent' : 'amount';
+				if (type !== discountType) {
+					setDiscountType(type);
+				}
+			});
+		});
+
+		function getSelectedCustomer(): PosCustomer | null {
+			const id = customerSelect?.value?.trim() ?? '';
+			return id ? (customerMap.get(id) ?? null) : null;
+		}
 
 		function getTotals() {
 			let subtotal = 0;
@@ -649,7 +1014,14 @@ const serializedProducts = safeJsonForScript(
 			}
 			subtotal = Math.round(subtotal * 100) / 100;
 			const rawDiscount = Number(discountInput?.value ?? 0);
-			const discount = Math.max(0, Math.min(subtotal, Number.isFinite(rawDiscount) ? rawDiscount : 0));
+			const safeRaw = Number.isFinite(rawDiscount) && rawDiscount > 0 ? rawDiscount : 0;
+			let discount = 0;
+			if (discountType === 'percent') {
+				const pct = Math.min(100, safeRaw);
+				discount = Math.round(subtotal * (pct / 100) * 100) / 100;
+			} else {
+				discount = Math.min(subtotal, Math.round(safeRaw * 100) / 100);
+			}
 			const total = Math.round((subtotal - discount) * 100) / 100;
 			return { subtotal, discount, total, totalUnits };
 		}
@@ -672,12 +1044,13 @@ const serializedProducts = safeJsonForScript(
 		}
 
 		function renderCart() {
-			const { subtotal, total, totalUnits } = getTotals();
+			const { subtotal, discount, total, totalUnits } = getTotals();
 			const hasItems = cart.size > 0;
 
 			cartEmpty?.classList.toggle('hidden', hasItems);
 			cartUl?.classList.toggle('hidden', !hasItems);
 			if (clearBtn) clearBtn.disabled = !hasItems;
+			if (holdCartBtn) holdCartBtn.disabled = !hasItems;
 			if (checkoutBtn) checkoutBtn.disabled = !hasItems;
 			if (cartCountEl) {
 				cartCountEl.textContent = `${fmtQty(totalUnits)} ${totalUnits === 1 ? 'artículo' : 'artículos'}`;
@@ -685,6 +1058,14 @@ const serializedProducts = safeJsonForScript(
 			if (subtotalEl) subtotalEl.textContent = fmtMoney(subtotal);
 			if (totalEl) totalEl.textContent = fmtMoney(total);
 			if (checkoutBtnTotal) checkoutBtnTotal.textContent = fmtMoney(total);
+			if (discountEquivEl) {
+				if (discountType === 'percent' && discount > 0) {
+					discountEquivEl.textContent = `(-${fmtMoney(discount)})`;
+					discountEquivEl.classList.remove('hidden');
+				} else {
+					discountEquivEl.classList.add('hidden');
+				}
+			}
 
 			if (!cartUl) return;
 			cartUl.innerHTML = '';
@@ -778,10 +1159,256 @@ const serializedProducts = safeJsonForScript(
 		clearBtn?.addEventListener('click', () => {
 			cart.clear();
 			if (discountInput) discountInput.value = '0';
+			if (customerSelect) customerSelect.value = '';
 			renderCart();
 		});
 
 		discountInput?.addEventListener('input', renderCart);
+
+		// Ventas en espera (Park/Hold)
+		const holdsModal = document.getElementById('holds-modal');
+		const holdsListEl = document.getElementById('holds-list');
+
+		function loadHolds(): HeldSale[] {
+			try {
+				const raw = localStorage.getItem(HOLDS_STORAGE_KEY);
+				if (!raw) return [];
+				const parsed = JSON.parse(raw);
+				return Array.isArray(parsed) ? parsed : [];
+			} catch {
+				return [];
+			}
+		}
+
+		function saveHolds(holds: HeldSale[]) {
+			try {
+				localStorage.setItem(HOLDS_STORAGE_KEY, JSON.stringify(holds.slice(0, MAX_HOLDS)));
+			} catch {
+				// Ignorar si localStorage no está disponible
+			}
+		}
+
+		function updateHoldsBadge() {
+			const holds = loadHolds();
+			if (!openHoldsBtn) return;
+			if (holds.length > 0) {
+				openHoldsBtn.textContent = `En espera (${holds.length})`;
+				openHoldsBtn.classList.remove('hidden');
+			} else {
+				openHoldsBtn.classList.add('hidden');
+			}
+		}
+
+		function pauseCurrentCart() {
+			if (cart.size === 0) return;
+			const holds = loadHolds();
+			if (holds.length >= MAX_HOLDS) {
+				showToast(`Máximo ${MAX_HOLDS} ventas en espera. Recupera o elimina alguna primero.`, true);
+				return;
+			}
+			const { subtotal } = getTotals();
+			const customer = getSelectedCustomer();
+			const entry: HeldSale = {
+				id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+				createdAt: new Date().toISOString(),
+				items: Array.from(cart.values()).map((i) => ({
+					productId: i.product.id,
+					quantity: i.quantity,
+				})),
+				discount: Number(discountInput?.value ?? 0) || 0,
+				discountType,
+				customerId: customer?.id ?? '',
+				customerName: customer?.full_name ?? null,
+				subtotal,
+			};
+			holds.unshift(entry);
+			saveHolds(holds);
+			cart.clear();
+			if (discountInput) discountInput.value = '0';
+			if (customerSelect) customerSelect.value = '';
+			setDiscountType('amount');
+			updateHoldsBadge();
+			showToast('Venta guardada en espera.');
+		}
+
+		function closeHoldsModal() {
+			holdsModal?.classList.add('hidden');
+			holdsModal?.classList.remove('flex');
+		}
+
+		function renderHoldsModal() {
+			if (!holdsListEl) return;
+			const holds = loadHolds();
+			if (holds.length === 0) {
+				holdsListEl.innerHTML =
+					'<p class="py-8 text-center text-xs text-slate-500">No hay ventas en espera.</p>';
+				return;
+			}
+			holdsListEl.innerHTML = holds
+				.map((h) => {
+					const time = new Intl.DateTimeFormat('es-MX', {
+						hour: '2-digit',
+						minute: '2-digit',
+					}).format(new Date(h.createdAt));
+					const count = h.items.reduce((s, i) => s + Number(i.quantity || 0), 0);
+					return `<div class="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+						<div class="flex items-start justify-between gap-2">
+							<div class="min-w-0">
+								<p class="truncate text-xs font-semibold text-slate-900">
+									${escapeHtml(h.customerName || 'Cliente general / Mostrador')}
+								</p>
+								<p class="mt-0.5 text-[11px] text-slate-500">
+									${escapeHtml(fmtQty(count))} art. · ${escapeHtml(time)}
+								</p>
+							</div>
+							<span class="shrink-0 font-mono text-sm font-bold text-kaja-primary tabular-nums">
+								${escapeHtml(fmtMoney(Number(h.subtotal ?? 0)))}
+							</span>
+						</div>
+						<div class="mt-3 flex justify-end gap-2">
+							<button
+								type="button"
+								data-delete-hold="${escapeHtml(h.id)}"
+								class="rounded-lg border border-red-200 bg-white px-2.5 py-1 text-xs font-semibold text-red-700 hover:bg-red-50"
+							>
+								Eliminar
+							</button>
+							<button
+								type="button"
+								data-restore-hold="${escapeHtml(h.id)}"
+								class="rounded-lg bg-kaja-primary px-3 py-1 text-xs font-semibold text-white hover:bg-kaja-primary-light"
+							>
+								Recuperar
+							</button>
+						</div>
+					</div>`;
+				})
+				.join('');
+
+			holdsListEl.querySelectorAll<HTMLButtonElement>('[data-delete-hold]').forEach((btn) => {
+				btn.addEventListener('click', () => {
+					const id = btn.dataset.deleteHold;
+					const next = loadHolds().filter((h) => h.id !== id);
+					saveHolds(next);
+					updateHoldsBadge();
+					renderHoldsModal();
+				});
+			});
+
+			holdsListEl.querySelectorAll<HTMLButtonElement>('[data-restore-hold]').forEach((btn) => {
+				btn.addEventListener('click', () => {
+					const id = btn.dataset.restoreHold;
+					const holdsList = loadHolds();
+					const found = holdsList.find((h) => h.id === id);
+					if (!found) return;
+
+					cart.clear();
+					let skipped = 0;
+					for (const entry of found.items) {
+						const prod = productMap.get(entry.productId);
+						if (!prod || prod.stock <= 0) {
+							skipped++;
+							continue;
+						}
+						const qty = Math.min(Number(entry.quantity || 1), prod.stock);
+						if (qty > 0) {
+							cart.set(prod.id, { product: prod, quantity: qty });
+						}
+					}
+					if (customerSelect) {
+						customerSelect.value = found.customerId && customerMap.has(found.customerId) ? found.customerId : '';
+					}
+					if (discountInput) {
+						discountInput.value = String(Number(found.discount ?? 0) || 0);
+					}
+					setDiscountType(found.discountType === 'percent' ? 'percent' : 'amount');
+
+					saveHolds(holdsList.filter((h) => h.id !== id));
+					updateHoldsBadge();
+					closeHoldsModal();
+					showToast(
+						skipped > 0
+							? `Venta recuperada (${skipped} producto(s) sin stock omitido(s)).`
+							: 'Venta recuperada en el carrito.'
+					);
+				});
+			});
+		}
+
+		function openHoldsModal() {
+			renderHoldsModal();
+			holdsModal?.classList.remove('hidden');
+			holdsModal?.classList.add('flex');
+		}
+
+		holdCartBtn?.addEventListener('click', pauseCurrentCart);
+		openHoldsBtn?.addEventListener('click', openHoldsModal);
+		document.getElementById('close-holds-btn')?.addEventListener('click', closeHoldsModal);
+		document.getElementById('done-holds-btn')?.addEventListener('click', closeHoldsModal);
+		holdsModal?.addEventListener('click', (e) => {
+			if (e.target === holdsModal) closeHoldsModal();
+		});
+		updateHoldsBadge();
+
+		// Apertura rápida de caja
+		const quickCashModal = document.getElementById('quick-cash-modal');
+		const quickCashForm = document.getElementById('quick-cash-form') as HTMLFormElement | null;
+		const quickCashAmount = document.getElementById('quick-cash-amount') as HTMLInputElement | null;
+		const quickCashErr = document.getElementById('quick-cash-error');
+		const submitQuickCashBtn = document.getElementById('submit-quick-cash-btn') as HTMLButtonElement | null;
+
+		function openQuickCashModal() {
+			quickCashErr?.classList.add('hidden');
+			if (quickCashAmount) quickCashAmount.value = '0';
+			quickCashModal?.classList.remove('hidden');
+			quickCashModal?.classList.add('flex');
+			quickCashAmount?.focus();
+			quickCashAmount?.select();
+		}
+
+		function closeQuickCashModal() {
+			quickCashModal?.classList.add('hidden');
+			quickCashModal?.classList.remove('flex');
+		}
+
+		document.getElementById('open-quick-cash-btn')?.addEventListener('click', openQuickCashModal);
+		document.getElementById('close-quick-cash-btn')?.addEventListener('click', closeQuickCashModal);
+		document.getElementById('cancel-quick-cash-btn')?.addEventListener('click', closeQuickCashModal);
+		quickCashModal?.addEventListener('click', (e) => {
+			if (e.target === quickCashModal) closeQuickCashModal();
+		});
+
+		quickCashForm?.addEventListener('submit', async (e) => {
+			e.preventDefault();
+			if (!quickCashAmount || !quickCashErr || !submitQuickCashBtn) return;
+			const amount = Number(quickCashAmount.value);
+			if (!Number.isFinite(amount) || amount < 0) {
+				quickCashErr.textContent = 'Ingresa un fondo inicial válido (mayor o igual a 0).';
+				quickCashErr.classList.remove('hidden');
+				return;
+			}
+			quickCashErr.classList.add('hidden');
+			submitQuickCashBtn.disabled = true;
+			try {
+				const res = await fetch('/api/cash-register', {
+					method: 'POST',
+					headers: { 'Content-Type': 'application/json' },
+					body: JSON.stringify({ action: 'open', opening_amount: amount }),
+				});
+				const payload = await res.json().catch(() => ({}));
+				if (!res.ok) {
+					quickCashErr.textContent = payload?.error || 'No se pudo abrir la caja.';
+					quickCashErr.classList.remove('hidden');
+					submitQuickCashBtn.disabled = false;
+					return;
+				}
+				window.location.reload();
+			} catch {
+				quickCashErr.textContent = 'Error de conexión con el servidor.';
+				quickCashErr.classList.remove('hidden');
+				submitQuickCashBtn.disabled = false;
+			}
+		});
 
 		// Checkout modal
 		const checkoutModal = document.getElementById('checkout-modal');
@@ -958,85 +1585,146 @@ const serializedProducts = safeJsonForScript(
 			});
 		});
 
-		// Ticket imprimible
+		// Ticket imprimible y entrega rápida post-venta
 		const ticketModal = document.getElementById('ticket-modal');
 		const ticketPreview = document.getElementById('ticket-preview-content');
 		const printableTicket = document.getElementById('printable-ticket');
+		const createDeliveryBtn = document.getElementById('create-delivery-from-sale-btn') as HTMLButtonElement | null;
+		const quickDeliveryModal = document.getElementById('quick-delivery-modal');
+		const quickDeliveryForm = document.getElementById('quick-delivery-form') as HTMLFormElement | null;
+		const qdSubtitle = document.getElementById('qd-subtitle');
+		const qdName = document.getElementById('qd-name') as HTMLInputElement | null;
+		const qdPhone = document.getElementById('qd-phone') as HTMLInputElement | null;
+		const qdAddress = document.getElementById('qd-address') as HTMLTextAreaElement | null;
+		const qdNotes = document.getElementById('qd-notes') as HTMLInputElement | null;
+		const qdError = document.getElementById('qd-error');
+		const submitQuickDeliveryBtn = document.getElementById('submit-quick-delivery-btn') as HTMLButtonElement | null;
 		const posSettingsEl = document.getElementById('pos-settings-data');
 		const biz = posSettingsEl?.textContent
 			? JSON.parse(posSettingsEl.textContent)
 			: { business_name: 'Kaja+', address: null, phone: null, tax_id: null, ticket_footer: '¡Gracias por su compra!' };
 
-		function buildTicketHtml(result: {
-			sale: {
-				folio: number;
-				subtotal: number;
-				discount: number;
-				total: number;
-				payment_method: string;
-				amount_received: number;
-				change_amount: number;
-				created_at: string;
-			};
-			items: Array<{
-				product_name: string;
-				unit_price: number;
-				quantity: number;
-				unit?: string;
-				line_total: number;
-			}>;
-			payments?: Array<{
-				method: string;
-				amount: number;
-				reference?: string | null;
-			}>;
-		}) {
-			const { sale, items, payments = [] } = result;
-			const dateStr = new Intl.DateTimeFormat('es-MX', {
-				dateStyle: 'short',
-				timeStyle: 'short',
-			}).format(new Date(sale.created_at));
+		let lastCompletedSale: {
+			saleId: string;
+			folio: number;
+			customer: PosCustomer | null;
+		} | null = null;
 
-			const rows = items
-				.map(
-					(i) => `
-					<div style="display:flex;justify-content:space-between;gap:8px;margin-bottom:4px;">
-						<span>${escapeHtml(fmtQty(Number(i.quantity)))} x ${escapeHtml(i.product_name)}</span>
-						<span>${fmtMoney(Number(i.line_total))}</span>
-					</div>`
-				)
-				.join('');
+		function closeQuickDeliveryModal() {
+			quickDeliveryModal?.classList.add('hidden');
+			quickDeliveryModal?.classList.remove('flex');
+		}
 
-			const refsHtml = payments
-				.filter((p) => p.reference)
-				.map(
-					(p) =>
-						`<div style="font-size:11px;color:#334155;">Ref. ${escapeHtml(p.method)}: ${escapeHtml(p.reference)}</div>`
-				)
-				.join('');
+		function openQuickDeliveryModal() {
+			if (!lastCompletedSale) return;
+			qdError?.classList.add('hidden');
+			if (qdSubtitle) {
+				qdSubtitle.textContent = `Venta #${lastCompletedSale.folio} · Los artículos se copiarán automáticamente.`;
+			}
+			const c = lastCompletedSale.customer;
+			if (qdName) qdName.value = c?.full_name ?? '';
+			if (qdPhone) qdPhone.value = c?.phone ?? '';
+			if (qdAddress) qdAddress.value = c?.address ?? '';
+			if (qdNotes) qdNotes.value = c?.notes ?? '';
+			quickDeliveryModal?.classList.remove('hidden');
+			quickDeliveryModal?.classList.add('flex');
+			if (!c?.full_name) qdName?.focus();
+			else if (!c?.address) qdAddress?.focus();
+			else qdNotes?.focus();
+		}
 
-			return `
-				<div style="text-align:center;margin-bottom:8px;">
-					<div style="font-size:16px;font-weight:700;">${escapeHtml(biz.business_name || 'Kaja+')}</div>
-					${biz.address ? `<div style="font-size:10px;">${escapeHtml(biz.address)}</div>` : ''}
-					${biz.phone ? `<div style="font-size:10px;">Tel: ${escapeHtml(biz.phone)}</div>` : ''}
-					${biz.tax_id ? `<div style="font-size:10px;">RFC: ${escapeHtml(biz.tax_id)}</div>` : ''}
-					<div style="margin-top:4px;">Comprobante de venta</div>
-					<div>Folio #${escapeHtml(sale.folio)}</div>
-					<div>${dateStr}</div>
-					<div>Atendió: ${escapeHtml(cashierName)}</div>
-				</div>
-				<hr style="border:none;border-top:1px dashed #64748b;margin:8px 0;" />
-				${rows}
-				<hr style="border:none;border-top:1px dashed #64748b;margin:8px 0;" />
-				<div style="display:flex;justify-content:space-between;"><span>Subtotal:</span><span>${fmtMoney(Number(sale.subtotal))}</span></div>
-				${Number(sale.discount) > 0 ? `<div style="display:flex;justify-content:space-between;"><span>Descuento:</span><span>-${fmtMoney(Number(sale.discount))}</span></div>` : ''}
-				<div style="display:flex;justify-content:space-between;font-weight:700;font-size:14px;margin-top:4px;"><span>TOTAL:</span><span>${fmtMoney(Number(sale.total))}</span></div>
-				<div style="display:flex;justify-content:space-between;margin-top:4px;"><span>Pago (${escapeHtml(sale.payment_method)}):</span><span>${fmtMoney(Number(sale.amount_received))}</span></div>
-				${refsHtml}
-				${Number(sale.change_amount) > 0 ? `<div style="display:flex;justify-content:space-between;"><span>Cambio:</span><span>${fmtMoney(Number(sale.change_amount))}</span></div>` : ''}
-				${biz.ticket_footer ? `<div style="text-align:center;margin-top:10px;font-size:10px;">${escapeHtml(biz.ticket_footer)}</div>` : ''}
-			`;
+		createDeliveryBtn?.addEventListener('click', openQuickDeliveryModal);
+		document.getElementById('close-quick-delivery-btn')?.addEventListener('click', closeQuickDeliveryModal);
+		document.getElementById('cancel-quick-delivery-btn')?.addEventListener('click', closeQuickDeliveryModal);
+		quickDeliveryModal?.addEventListener('click', (e) => {
+			if (e.target === quickDeliveryModal) closeQuickDeliveryModal();
+		});
+
+		quickDeliveryForm?.addEventListener('submit', async (e) => {
+			e.preventDefault();
+			if (!lastCompletedSale || !qdName || !qdAddress || !qdError || !submitQuickDeliveryBtn) return;
+
+			const customerName = qdName.value.trim();
+			const address = qdAddress.value.trim();
+			if (!customerName || !address) {
+				qdError.textContent = 'Ingresa el nombre del cliente y la dirección de entrega.';
+				qdError.classList.remove('hidden');
+				return;
+			}
+
+			qdError.classList.add('hidden');
+			submitQuickDeliveryBtn.disabled = true;
+
+			try {
+				const res = await fetch('/api/deliveries', {
+					method: 'POST',
+					headers: { 'Content-Type': 'application/json' },
+					body: JSON.stringify({
+						sale_id: lastCompletedSale.saleId,
+						customer_id: lastCompletedSale.customer?.id ?? null,
+						customer_name: customerName,
+						customer_phone: qdPhone?.value.trim() || null,
+						address,
+						notes: qdNotes?.value.trim() || null,
+					}),
+				});
+				const payload = await res.json().catch(() => ({}));
+				if (!res.ok) {
+					qdError.textContent = payload?.error || 'No se pudo crear la entrega.';
+					qdError.classList.remove('hidden');
+					submitQuickDeliveryBtn.disabled = false;
+					return;
+				}
+				closeQuickDeliveryModal();
+				if (createDeliveryBtn) {
+					createDeliveryBtn.disabled = true;
+					createDeliveryBtn.textContent = 'Entrega creada ✓';
+				}
+				showToast(`Entrega creada para la venta #${lastCompletedSale.folio}.`);
+			} catch {
+				qdError.textContent = 'Error de conexión con el servidor.';
+				qdError.classList.remove('hidden');
+			} finally {
+				submitQuickDeliveryBtn.disabled = false;
+			}
+		});
+
+		function buildTicketHtml(
+			result: {
+				sale: {
+					id?: string;
+					folio: number;
+					subtotal: number;
+					discount: number;
+					tax_amount?: number;
+					total: number;
+					payment_method: string;
+					amount_received: number;
+					change_amount: number;
+					created_at: string;
+				};
+				items: Array<{
+					product_name: string;
+					unit_price: number;
+					quantity: number;
+					unit?: string;
+					line_total: number;
+				}>;
+				payments?: Array<{
+					method: string;
+					amount: number;
+					reference?: string | null;
+				}>;
+			},
+			customerName: string | null = null
+		) {
+			return buildSaleTicketHtml({
+				business: biz,
+				sale: { ...result.sale, cashier: cashierName, customer_name: customerName },
+				items: result.items ?? [],
+				payments: result.payments ?? [],
+				subtitle: 'Comprobante de venta',
+			});
 		}
 
 		document.getElementById('print-ticket-btn')?.addEventListener('click', () => {
@@ -1051,6 +1739,7 @@ const serializedProducts = safeJsonForScript(
 			if (!confirmBtn || !checkoutErr) return;
 
 			const { discount, total } = getTotals();
+			const selectedCustomer = getSelectedCustomer();
 			const payment_method = getSelectedMethod();
 			const amount_received =
 				payment_method === 'efectivo' ? Number(receivedInput?.value || 0) : null;
@@ -1111,6 +1800,7 @@ const serializedProducts = safeJsonForScript(
 						payment_reference,
 						notes,
 						payments,
+						customer_id: selectedCustomer?.id ?? null,
 					}),
 				});
 				const payload = await res.json().catch(() => ({}));
@@ -1121,12 +1811,27 @@ const serializedProducts = safeJsonForScript(
 					return;
 				}
 
-				const html = buildTicketHtml(payload.result);
+				const saleData = payload.result?.sale;
+				lastCompletedSale = saleData?.id
+					? {
+							saleId: String(saleData.id),
+							folio: Number(saleData.folio ?? 0),
+							customer: selectedCustomer,
+						}
+					: null;
+				if (createDeliveryBtn) {
+					createDeliveryBtn.disabled = !lastCompletedSale;
+					createDeliveryBtn.textContent = 'Crear entrega';
+				}
+
+				const html = buildTicketHtml(payload.result, selectedCustomer?.full_name ?? null);
 				if (ticketPreview) ticketPreview.innerHTML = html;
 				if (printableTicket) printableTicket.innerHTML = html;
 
 				closeCheckout();
 				cart.clear();
+				if (discountInput) discountInput.value = '0';
+				if (customerSelect) customerSelect.value = '';
 				renderCart();
 				ticketModal?.classList.remove('hidden');
 				ticketModal?.classList.add('flex');
@@ -1134,6 +1839,58 @@ const serializedProducts = safeJsonForScript(
 				checkoutErr.textContent = 'Error de conexión con el servidor.';
 				checkoutErr.classList.remove('hidden');
 				confirmBtn.disabled = false;
+			}
+		});
+
+		// Atajos de teclado globales en POS
+		function hasBlockingModalOpen() {
+			return [checkoutModal, holdsModal, quickCashModal, quickDeliveryModal, ticketModal].some(
+				(m) => m && !m.classList.contains('hidden')
+			);
+		}
+
+		document.addEventListener('keydown', (e) => {
+			if (e.key === 'Escape') {
+				if (quickDeliveryModal && !quickDeliveryModal.classList.contains('hidden')) {
+					closeQuickDeliveryModal();
+					return;
+				}
+				if (checkoutModal && !checkoutModal.classList.contains('hidden')) {
+					closeCheckout();
+					return;
+				}
+				if (holdsModal && !holdsModal.classList.contains('hidden')) {
+					closeHoldsModal();
+					return;
+				}
+				if (quickCashModal && !quickCashModal.classList.contains('hidden')) {
+					closeQuickCashModal();
+				}
+				return;
+			}
+
+			if (e.key === 'F2') {
+				e.preventDefault();
+				if (!hasBlockingModalOpen()) {
+					searchInput?.focus();
+					searchInput?.select();
+				}
+				return;
+			}
+
+			if (e.key === 'F8') {
+				e.preventDefault();
+				if (!hasBlockingModalOpen() && cart.size > 0) {
+					openCheckout();
+				}
+				return;
+			}
+
+			if (e.key === 'F9') {
+				e.preventDefault();
+				if (!hasBlockingModalOpen() && cart.size > 0) {
+					pauseCurrentCart();
+				}
 			}
 		});
 	</script>

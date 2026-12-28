@@ -1,6 +1,9 @@
 import type { APIRoute } from 'astro';
+import { logAuditEvent } from '../../lib/audit';
 import { aggregateSaleItems, isPaymentMethod } from '../../lib/catalog';
 import { json, mapPgErrorStatus, requireAdmin, requireRole } from '../../lib/http';
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const requirePosAccess = (locals: App.Locals) =>
 	requireRole(locals, ['admin', 'cajero'], 'Solo administrador o cajero pueden acceder a ventas.');
@@ -12,7 +15,7 @@ export const GET: APIRoute = async ({ locals }) => {
 	const { data, error } = await locals.supabase
 		.from('sales')
 		.select(
-			'id, folio, cashier_id, subtotal, discount, total, payment_method, amount_received, change_amount, status, notes, created_at, sale_items(id, product_id, product_name, unit_price, quantity, line_total), sale_payments(id, method, amount, reference)'
+			'id, folio, cashier_id, customer_id, subtotal, discount, tax_amount, total, payment_method, amount_received, change_amount, status, notes, created_at, customers(id, full_name), sale_items(id, product_id, product_name, unit_price, quantity, line_total), sale_payments(id, method, amount, reference)'
 		)
 		.order('created_at', { ascending: false })
 		.limit(50);
@@ -45,9 +48,16 @@ export const POST: APIRoute = async ({ request, locals }) => {
 		body?.payment_reference !== undefined && body?.payment_reference !== null
 			? String(body.payment_reference).trim().slice(0, 80) || null
 			: null;
+	const customerId =
+		body?.customer_id !== undefined && body?.customer_id !== null
+			? String(body.customer_id).trim() || null
+			: null;
 
 	if (rawItems.length === 0) {
 		return json({ error: 'El carrito está vacío.' }, 400);
+	}
+	if (customerId && !UUID_REGEX.test(customerId)) {
+		return json({ error: 'El cliente seleccionado no es válido.' }, 400);
 	}
 	if (!isPaymentMethod(paymentMethod)) {
 		return json({ error: 'Método de pago inválido.' }, 400);
@@ -115,6 +125,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
 		p_notes: notes,
 		p_payments: payments,
 		p_payment_reference: paymentReference,
+		p_customer_id: customerId,
 	});
 
 	if (error) {
@@ -176,6 +187,13 @@ export const PATCH: APIRoute = async ({ request, locals }) => {
 							: 'No se pudo cancelar la venta.';
 		return json({ error: msg }, status);
 	}
+
+	await logAuditEvent(locals, {
+		action: 'sale.cancel',
+		entityType: 'sale',
+		entityId: saleId,
+		details: { folio: data?.folio, reason },
+	});
 
 	return json({ ok: true, sale: data }, 200);
 };

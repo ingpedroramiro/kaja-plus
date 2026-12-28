@@ -14,21 +14,39 @@ export const GET: APIRoute = async ({ url, locals }) => {
 		return json({ error: 'Falta el ID del cliente.' }, 400);
 	}
 
-	const { data, error } = await locals.supabase
-		.from('deliveries')
-		.select(
-			'id, address, notes, status, created_at, delivered_at, sales(id, folio, total, payment_method), delivery_items(id, product_name, quantity, unit)'
-		)
-		.eq('customer_id', id)
-		.order('created_at', { ascending: false })
-		.limit(30);
+	const [deliveriesRes, salesRes] = await Promise.all([
+		locals.supabase
+			.from('deliveries')
+			.select(
+				'id, address, notes, status, created_at, delivered_at, sales(id, folio, total, payment_method), delivery_items(id, product_name, quantity, unit)'
+			)
+			.eq('customer_id', id)
+			.order('created_at', { ascending: false })
+			.limit(30),
+		locals.supabase
+			.from('sales')
+			.select(
+				'id, folio, total, payment_method, status, created_at, sale_items(id, product_name, quantity, line_total)'
+			)
+			.eq('customer_id', id)
+			.order('created_at', { ascending: false })
+			.limit(30),
+	]);
 
-	if (error) {
+	if (deliveriesRes.error || salesRes.error) {
+		const errCode = deliveriesRes.error?.code ?? salesRes.error?.code;
 		return json(
 			{ error: 'No se pudo cargar el historial del cliente.' },
-			mapPgErrorStatus(error.code)
+			mapPgErrorStatus(errCode)
 		);
 	}
 
-	return json({ ok: true, deliveries: data ?? [] }, 200);
+	return json(
+		{
+			ok: true,
+			deliveries: deliveriesRes.data ?? [],
+			sales: salesRes.data ?? [],
+		},
+		200
+	);
 };
