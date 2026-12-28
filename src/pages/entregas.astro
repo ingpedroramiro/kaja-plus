@@ -1,8 +1,9 @@
 ---
 import AppLayout from '../layouts/AppLayout.astro';
+import { canUsePos } from '../lib/auth';
 import { formatCurrency } from '../lib/catalog';
 import { formatDateTime } from '../lib/format';
-import { sanitizePhoneHref } from '../lib/http';
+import { safeJsonForScript, sanitizePhoneHref } from '../lib/http';
 
 const user = Astro.locals.user;
 const profile = Astro.locals.profile;
@@ -15,12 +16,15 @@ const role = profile?.role ?? 'cajero';
 const isDriver = role === 'repartidor';
 const canCreate = role === 'admin' || role === 'almacen' || role === 'cajero';
 const canAssign = role === 'admin' || role === 'almacen';
+const canConvertSale = canUsePos(role);
 
 const [deliveriesRes, driversRes, salesRes, customersRes, productsRes] = await Promise.all([
 	Astro.locals.supabase
 		.from('deliveries')
 		.select(
-			'id, sale_id, customer_id, customer_name, customer_phone, address, notes, assigned_to, status, delivered_at, created_at, driver:assigned_to(id, full_name, username, email), sales(id, folio, total), delivery_items(id, product_id, product_name, quantity, unit, notes)'
+			canConvertSale
+				? 'id, sale_id, customer_id, customer_name, customer_phone, address, notes, assigned_to, status, delivered_at, created_at, driver:assigned_to(id, full_name, username, email), sales(id, folio, total), delivery_items(id, product_id, product_name, quantity, unit, notes, products(sale_price, is_active))'
+				: 'id, sale_id, customer_id, customer_name, customer_phone, address, notes, assigned_to, status, delivered_at, created_at, driver:assigned_to(id, full_name, username, email), sales(id, folio, total), delivery_items(id, product_id, product_name, quantity, unit, notes)'
 		)
 		.order('created_at', { ascending: false })
 		.limit(100),
@@ -46,7 +50,7 @@ const [deliveriesRes, driversRes, salesRes, customersRes, productsRes] = await P
 	canCreate
 		? Astro.locals.supabase
 				.from('products')
-				.select('id, name, unit')
+				.select(canConvertSale ? 'id, name, unit, sale_price' : 'id, name, unit')
 				.eq('is_active', true)
 				.order('name', { ascending: true })
 				.limit(300)
@@ -60,6 +64,7 @@ interface DeliveryItemRow {
 	quantity: number;
 	unit: string;
 	notes: string | null;
+	products?: { sale_price?: number; is_active?: boolean } | null;
 }
 
 interface DeliveryRow {
@@ -89,11 +94,18 @@ const activeCustomers = (customersRes.data ?? []) as Array<{
 	address: string | null;
 	notes: string | null;
 }>;
-const activeProducts = (productsRes.data ?? []) as Array<{
+const activeProducts = (productsRes.data ?? []) as unknown as Array<{
 	id: string;
 	name: string;
 	unit: string;
+	sale_price?: number;
 }>;
+const productPriceMap: Record<string, number> = {};
+if (canConvertSale) {
+	for (const p of activeProducts) {
+		productPriceMap[p.id] = Number(p.sale_price ?? 0);
+	}
+}
 
 const pendingCount = deliveries.filter((d) => d.status === 'pendiente').length;
 const inRouteCount = deliveries.filter((d) => d.status === 'en_camino').length;
@@ -244,21 +256,21 @@ const getDriverName = (d: DeliveryRow) =>
 								{d.status === 'pendiente' && (
 									<button
 										type="button"
-										data-driver-status="en_camino"
+										data-quick-status="en_camino"
 										data-id={d.id}
 										class="w-full rounded-xl bg-sky-600 px-4 py-3 text-sm font-bold text-white transition hover:bg-sky-700"
 									>
-										Iniciar ruta
+										En camino
 									</button>
 								)}
 								{d.status === 'en_camino' && (
 									<button
 										type="button"
-										data-driver-status="entregado"
+										data-quick-status="entregado"
 										data-id={d.id}
 										class="w-full rounded-xl bg-emerald-600 px-4 py-3 text-sm font-bold text-white transition hover:bg-emerald-700"
 									>
-										Marcar entregado
+										Entregado
 									</button>
 								)}
 							</div>
@@ -298,6 +310,13 @@ const getDriverName = (d: DeliveryRow) =>
 							))}
 						</select>
 					)}
+					{canConvertSale && (
+						<select id="f-sale" aria-label="Filtrar por venta" class="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm">
+							<option value="all">Todas (con y sin venta)</option>
+							<option value="yes">Con venta</option>
+							<option value="no">Sin venta</option>
+						</select>
+					)}
 				</div>
 				<span id="deliveries-count" class="text-xs font-medium text-slate-500">
 					{deliveries.length} {deliveries.length === 1 ? 'entrega' : 'entregas'}
@@ -330,16 +349,41 @@ const getDriverName = (d: DeliveryRow) =>
 										data-search={searchText}
 										data-status={d.status}
 										data-driver={d.assigned_to ?? 'unassigned'}
+										data-has-sale={d.sales || d.sale_id ? 'yes' : 'no'}
 									>
 										<td class="px-5 py-3.5">
-											<p class="font-semibold text-slate-900">{d.customer_name}</p>
+											{d.customer_id ? (
+												<a
+													href={`/clientes?q=${encodeURIComponent(d.customer_name)}`}
+													class="font-semibold text-slate-900 hover:text-kaja-primary hover:underline"
+												>
+													{d.customer_name}
+												</a>
+											) : (
+												<p class="font-semibold text-slate-900">{d.customer_name}</p>
+											)}
 											{d.customer_phone && (
 												<p class="text-xs text-slate-500">{d.customer_phone}</p>
 											)}
-											{d.sales && (
-												<p class="mt-0.5 font-mono text-[11px] text-kaja-primary">
-													Venta #{d.sales.folio}
-												</p>
+											{d.sales ? (
+												canConvertSale ? (
+													<a
+														href={`/ventas?folio=${encodeURIComponent(String(d.sales.folio))}`}
+														class="mt-0.5 inline-block font-mono text-[11px] text-kaja-primary hover:underline"
+													>
+														Venta #{d.sales.folio}
+													</a>
+												) : (
+													<p class="mt-0.5 font-mono text-[11px] text-kaja-primary">
+														Venta #{d.sales.folio}
+													</p>
+												)
+											) : (
+												canConvertSale && d.status !== 'cancelado' && (
+													<span class="mt-1 inline-flex rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+														Sin venta
+													</span>
+												)
 											)}
 										</td>
 										<td class="max-w-xs px-5 py-3.5 text-slate-600">
@@ -373,6 +417,26 @@ const getDriverName = (d: DeliveryRow) =>
 										</td>
 										<td class="whitespace-nowrap px-5 py-3.5 text-right">
 											<div class="inline-flex items-center gap-2">
+												{canAssign && d.status === 'pendiente' && (
+													<button
+														type="button"
+														data-quick-status="en_camino"
+														data-id={d.id}
+														class="rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-sky-700"
+													>
+														En camino
+													</button>
+												)}
+												{canAssign && d.status === 'en_camino' && (
+													<button
+														type="button"
+														data-quick-status="entregado"
+														data-id={d.id}
+														class="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-700"
+													>
+														Entregado
+													</button>
+												)}
 												<button
 													type="button"
 													class="rounded-lg border border-kaja-primary/30 bg-kaja-primary/5 px-3 py-1.5 text-xs font-semibold text-kaja-primary hover:bg-kaja-primary/10"
@@ -381,7 +445,7 @@ const getDriverName = (d: DeliveryRow) =>
 												>
 													Ver detalle
 												</button>
-												{canAssign && (
+												{canAssign && d.status !== 'entregado' && d.status !== 'cancelado' && (
 													<button
 														type="button"
 														class="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:border-kaja-primary hover:text-kaja-primary"
@@ -435,13 +499,104 @@ const getDriverName = (d: DeliveryRow) =>
 				</button>
 			</div>
 			<div id="d-body" class="flex-1 space-y-4 overflow-y-auto px-6 py-5 text-sm"></div>
-			<div class="flex justify-end gap-2 border-t border-slate-100 bg-slate-50/60 px-6 py-3.5">
+			<div class="flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 bg-slate-50/60 px-6 py-3.5">
+				<div id="d-links" class="mr-auto flex flex-wrap items-center gap-3 text-xs"></div>
+				{canConvertSale && (
+					<button
+						type="button"
+						id="d-convert-sale-btn"
+						class="hidden rounded-xl border border-kaja-accent bg-kaja-accent/15 px-4 py-2 text-sm font-semibold text-slate-900 transition hover:bg-kaja-accent/30"
+					>
+						Registrar venta
+					</button>
+				)}
+				{(canAssign || isDriver) && (
+					<button
+						type="button"
+						id="d-quick-btn"
+						class="hidden rounded-xl px-4 py-2 text-sm font-semibold text-white transition"
+					></button>
+				)}
 				<button type="button" data-close="detail-modal" class="rounded-xl bg-kaja-primary px-4 py-2 text-sm font-semibold text-white hover:bg-kaja-primary-light">
 					Cerrar
 				</button>
 			</div>
 		</div>
 	</div>
+
+	{canConvertSale && (
+		<script
+			type="application/json"
+			id="product-prices-json"
+			set:html={safeJsonForScript(productPriceMap)}
+		/>
+	)}
+
+	<!-- Modal: Registrar venta desde entrega (admin / cajero) -->
+	{canConvertSale && (
+		<div id="convert-sale-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[1px]">
+			<div class="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl">
+				<h2 id="cs-title" class="text-lg font-bold text-slate-900">Registrar venta</h2>
+				<p class="mt-1 text-xs text-slate-500">
+					Genera la venta en caja con los productos del catálogo y la enlaza a esta entrega.
+				</p>
+
+				<div id="cs-form-view">
+					<div id="cs-warning" class="mt-3 hidden rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900"></div>
+
+					<div id="cs-items" class="mt-3 max-h-40 space-y-1 overflow-y-auto rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs"></div>
+
+					<div class="mt-3 flex items-center justify-between rounded-xl bg-kaja-primary/5 px-3.5 py-2.5">
+						<span class="text-xs font-semibold text-slate-700">Total estimado</span>
+						<strong id="cs-total" class="font-mono text-base font-bold text-kaja-primary tabular-nums">$0.00</strong>
+					</div>
+
+					<form id="convert-sale-form" class="mt-4 space-y-3.5">
+						<input type="hidden" id="cs-delivery-id" />
+						<div class="grid gap-3 sm:grid-cols-2">
+							<div>
+								<label for="cs-method" class="mb-1 block text-xs font-semibold text-slate-700">Método de pago</label>
+								<select id="cs-method" class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm">
+									<option value="efectivo">Efectivo</option>
+									<option value="tarjeta">Tarjeta</option>
+									<option value="transferencia">Transferencia</option>
+								</select>
+							</div>
+							<div>
+								<label for="cs-discount" class="mb-1 block text-xs font-semibold text-slate-700">Descuento ($)</label>
+								<input id="cs-discount" type="number" min="0" step="0.01" value="0" class="w-full rounded-xl border border-slate-300 px-3.5 py-2 font-mono text-sm" />
+							</div>
+						</div>
+						<div id="cs-cash-wrap">
+							<label for="cs-received" class="mb-1 block text-xs font-semibold text-slate-700">Monto recibido ($)</label>
+							<input id="cs-received" type="number" min="0" step="0.01" class="w-full rounded-xl border border-slate-300 px-3.5 py-2 font-mono text-sm" />
+							<p id="cs-change" class="mt-1 text-xs text-slate-500"></p>
+						</div>
+						<p id="cs-error" class="hidden rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700"></p>
+						<div class="flex justify-end gap-2 pt-1">
+							<button type="button" data-close="convert-sale-modal" class="rounded-xl border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700">Cancelar</button>
+							<button type="submit" id="cs-submit-btn" class="rounded-xl bg-kaja-accent px-4 py-2 text-sm font-bold text-slate-950 hover:bg-amber-400">Confirmar venta</button>
+						</div>
+					</form>
+				</div>
+
+				<div id="cs-success-view" class="mt-4 hidden space-y-4">
+					<div class="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
+						<p id="cs-success-title" class="font-bold">Venta registrada</p>
+						<p id="cs-success-meta" class="mt-0.5 text-xs text-emerald-800"></p>
+					</div>
+					<div class="flex flex-wrap justify-end gap-2">
+						<a id="cs-ticket-link" href="/ventas" class="rounded-xl border border-kaja-primary/40 bg-kaja-primary/5 px-4 py-2 text-sm font-semibold text-kaja-primary hover:bg-kaja-primary/10">
+							Ver / Imprimir ticket
+						</a>
+						<button type="button" id="cs-done-btn" class="rounded-xl bg-kaja-primary px-4 py-2 text-sm font-semibold text-white hover:bg-kaja-primary-light">
+							Listo
+						</button>
+					</div>
+				</div>
+			</div>
+		</div>
+	)}
 
 	<!-- Modal: Nuevo pedido -->
 	{canCreate && (
@@ -758,6 +913,7 @@ const getDriverName = (d: DeliveryRow) =>
 		const fSearch = document.getElementById('f-search') as HTMLInputElement | null;
 		const fStatus = document.getElementById('f-status') as HTMLSelectElement | null;
 		const fDriver = document.getElementById('f-driver') as HTMLSelectElement | null;
+		const fSale = document.getElementById('f-sale') as HTMLSelectElement | null;
 		const rows = Array.from(document.querySelectorAll<HTMLTableRowElement>('[data-delivery-row]'));
 		const countEl = document.getElementById('deliveries-count');
 		const emptyEl = document.getElementById('deliveries-empty');
@@ -766,13 +922,15 @@ const getDriverName = (d: DeliveryRow) =>
 			const q = (fSearch?.value ?? '').trim().toLowerCase();
 			const st = fStatus?.value ?? 'all';
 			const dr = fDriver?.value ?? 'all';
+			const hs = fSale?.value ?? 'all';
 			let visible = 0;
 
 			for (const row of rows) {
 				const ok =
 					(!q || (row.dataset.search ?? '').includes(q)) &&
 					(st === 'all' || row.dataset.status === st) &&
-					(dr === 'all' || row.dataset.driver === dr);
+					(dr === 'all' || row.dataset.driver === dr) &&
+					(hs === 'all' || row.dataset.hasSale === hs);
 				row.classList.toggle('hidden', !ok);
 				if (ok) visible++;
 			}
@@ -783,20 +941,88 @@ const getDriverName = (d: DeliveryRow) =>
 		fSearch?.addEventListener('input', applyFilters);
 		fStatus?.addEventListener('change', applyFilters);
 		fDriver?.addEventListener('change', applyFilters);
+		fSale?.addEventListener('change', applyFilters);
 
 		// Modal Ver detalle
 		const dTitle = document.getElementById('d-title');
 		const dStatus = document.getElementById('d-status');
 		const dMeta = document.getElementById('d-meta');
 		const dBody = document.getElementById('d-body');
+		const dLinks = document.getElementById('d-links');
+		const dQuickBtn = document.getElementById('d-quick-btn') as HTMLButtonElement | null;
+		const dConvertSaleBtn = document.getElementById('d-convert-sale-btn') as HTMLButtonElement | null;
+		const canLinkCustomer = !document.getElementById('driver-error-banner')?.closest('main')?.querySelector('[data-driver-card]') && Boolean(document.getElementById('f-search'));
+		const canLinkSale = Boolean(dConvertSaleBtn);
+		const pricesEl = document.getElementById('product-prices-json');
+		const productPrices: Record<string, number> = pricesEl?.textContent
+			? JSON.parse(pricesEl.textContent)
+			: {};
+		const fmtMoney = (n: number) =>
+			new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' }).format(n);
+		let currentDetailForSale: {
+			id?: string;
+			customer_name?: string;
+			status?: string;
+			sale_id?: string | null;
+			delivery_items?: Array<{ product_id?: string | null; product_name?: string; quantity?: number; unit?: string }>;
+		} | null = null;
+
+		const NEXT_STATUS: Record<string, { status: 'en_camino' | 'entregado'; label: string; cls: string }> = {
+			pendiente: {
+				status: 'en_camino',
+				label: 'En camino',
+				cls: 'rounded-xl bg-sky-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-sky-700',
+			},
+			en_camino: {
+				status: 'entregado',
+				label: 'Entregado',
+				cls: 'rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-emerald-700',
+			},
+		};
 
 		document.querySelectorAll<HTMLButtonElement>('[data-detail-btn]').forEach((btn) => {
 			btn.addEventListener('click', () => {
 				const d = JSON.parse(btn.dataset.delivery ?? '{}');
+				currentDetailForSale = d;
 				const items = Array.isArray(d.delivery_items) ? d.delivery_items : [];
 				const st = String(d.status ?? 'pendiente');
 				const phoneHref = sanitizePhoneHref(d.customer_phone);
 				const mapUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(String(d.address ?? ''))}`;
+
+				if (dConvertSaleBtn) {
+					const hasCatalogItems = items.some((i: { product_id?: string | null }) => Boolean(i.product_id));
+					const canConvert = !d.sale_id && st !== 'cancelado' && hasCatalogItems;
+					dConvertSaleBtn.classList.toggle('hidden', !canConvert);
+				}
+
+				if (dLinks) {
+					const linkParts: string[] = [];
+					if (canLinkCustomer && d.customer_id) {
+						linkParts.push(
+							`<a href="/clientes?q=${encodeURIComponent(String(d.customer_name ?? ''))}" class="font-semibold text-kaja-primary hover:underline">Ver cliente</a>`
+						);
+					}
+					if (canLinkSale && d.sales?.folio) {
+						linkParts.push(
+							`<a href="/ventas?folio=${encodeURIComponent(String(d.sales.folio))}" class="font-semibold text-kaja-primary hover:underline">Ver venta #${esc(d.sales.folio)}</a>`
+						);
+					}
+					dLinks.innerHTML = linkParts.join('');
+				}
+
+				if (dQuickBtn) {
+					const next = NEXT_STATUS[st];
+					if (next && d.id) {
+						dQuickBtn.textContent = next.label;
+						dQuickBtn.className = next.cls;
+						dQuickBtn.dataset.id = String(d.id);
+						dQuickBtn.dataset.quickStatus = next.status;
+					} else {
+						dQuickBtn.className = 'hidden';
+						delete dQuickBtn.dataset.id;
+						delete dQuickBtn.dataset.quickStatus;
+					}
+				}
 
 				if (dTitle) dTitle.textContent = d.customer_name || 'Detalle de entrega';
 				if (dStatus) {
@@ -936,12 +1162,18 @@ const getDriverName = (d: DeliveryRow) =>
 			if (!name || !Number.isFinite(qty) || qty <= 0) return;
 
 			const pickedId = catalogPick?.value || null;
-			draftItems.push({
-				product_id: pickedId,
-				product_name: name,
-				quantity: Math.round(qty * 1000) / 1000,
-				unit,
-			});
+			const cleanQty = Math.round(qty * 1000) / 1000;
+			const existing = pickedId ? draftItems.find((i) => i.product_id === pickedId) : null;
+			if (existing) {
+				existing.quantity = Math.round((existing.quantity + cleanQty) * 1000) / 1000;
+			} else {
+				draftItems.push({
+					product_id: pickedId,
+					product_name: name,
+					quantity: cleanQty,
+					unit,
+				});
+			}
 			if (itemNameInput) itemNameInput.value = '';
 			if (itemQtyInput) itemQtyInput.value = '1';
 			if (catalogPick) catalogPick.value = '';
@@ -1051,12 +1283,19 @@ const getDriverName = (d: DeliveryRow) =>
 			const unit = (mItemUnit?.value ?? 'pza').trim() || 'pza';
 			if (!name || !Number.isFinite(qty) || qty <= 0) return;
 
-			manageItems.push({
-				product_id: mCatalogPick?.value || null,
-				product_name: name,
-				quantity: Math.round(qty * 1000) / 1000,
-				unit,
-			});
+			const pickedId = mCatalogPick?.value || null;
+			const cleanQty = Math.round(qty * 1000) / 1000;
+			const existing = pickedId ? manageItems.find((i) => i.product_id === pickedId) : null;
+			if (existing) {
+				existing.quantity = Math.round((existing.quantity + cleanQty) * 1000) / 1000;
+			} else {
+				manageItems.push({
+					product_id: pickedId,
+					product_name: name,
+					quantity: cleanQty,
+					unit,
+				});
+			}
 			if (mItemName) mItemName.value = '';
 			if (mItemQty) mItemQty.value = '1';
 			if (mCatalogPick) mCatalogPick.value = '';
@@ -1126,40 +1365,246 @@ const getDriverName = (d: DeliveryRow) =>
 			window.location.reload();
 		});
 
-		// Botones rápidos para repartidor
+		// Cambio rápido consecutivo (tarjetas repartidor, tabla admin/almacén y modal Ver detalle)
 		const driverErrorBanner = document.getElementById('driver-error-banner');
-		document.querySelectorAll<HTMLButtonElement>('[data-driver-status]').forEach((btn) => {
-			btn.addEventListener('click', async () => {
-				btn.disabled = true;
-				driverErrorBanner?.classList.add('hidden');
-				try {
-					const res = await fetch('/api/deliveries', {
-						method: 'PATCH',
-						headers: { 'Content-Type': 'application/json' },
-						body: JSON.stringify({
-							id: btn.dataset.id,
-							status: btn.dataset.driverStatus,
-						}),
-					});
-					const payload = await res.json().catch(() => ({}));
-					if (res.ok) {
-						window.location.reload();
-						return;
-					}
-					if (driverErrorBanner) {
-						driverErrorBanner.textContent =
-							payload?.error || 'No se pudo actualizar el estado de la entrega.';
-						driverErrorBanner.classList.remove('hidden');
-					}
-				} catch {
-					if (driverErrorBanner) {
-						driverErrorBanner.textContent = 'Error de conexión al actualizar la entrega.';
-						driverErrorBanner.classList.remove('hidden');
-					}
-				} finally {
-					btn.disabled = false;
+		async function advanceDeliveryStatus(
+			id: string,
+			nextStatus: string,
+			btn: HTMLButtonElement
+		) {
+			if (!id || !nextStatus) return;
+			btn.disabled = true;
+			driverErrorBanner?.classList.add('hidden');
+			try {
+				const res = await fetch('/api/deliveries', {
+					method: 'PATCH',
+					headers: { 'Content-Type': 'application/json' },
+					body: JSON.stringify({ id, status: nextStatus }),
+				});
+				const payload = await res.json().catch(() => ({}));
+				if (res.ok) {
+					window.location.reload();
+					return;
 				}
+				close('detail-modal');
+				if (driverErrorBanner) {
+					driverErrorBanner.textContent =
+						payload?.error || 'No se pudo actualizar el estado de la entrega.';
+					driverErrorBanner.classList.remove('hidden');
+				}
+			} catch {
+				close('detail-modal');
+				if (driverErrorBanner) {
+					driverErrorBanner.textContent = 'Error de conexión al actualizar la entrega.';
+					driverErrorBanner.classList.remove('hidden');
+				}
+			} finally {
+				btn.disabled = false;
+			}
+		}
+
+		document.querySelectorAll<HTMLButtonElement>('[data-quick-status]').forEach((btn) => {
+			btn.addEventListener('click', () => {
+				advanceDeliveryStatus(btn.dataset.id ?? '', btn.dataset.quickStatus ?? '', btn);
 			});
+		});
+
+		dQuickBtn?.addEventListener('click', () => {
+			advanceDeliveryStatus(
+				dQuickBtn.dataset.id ?? '',
+				dQuickBtn.dataset.quickStatus ?? '',
+				dQuickBtn
+			);
+		});
+
+		// Registrar venta desde entrega (admin / cajero)
+		const csFormView = document.getElementById('cs-form-view');
+		const csSuccessView = document.getElementById('cs-success-view');
+		const csSuccessTitle = document.getElementById('cs-success-title');
+		const csSuccessMeta = document.getElementById('cs-success-meta');
+		const csTicketLink = document.getElementById('cs-ticket-link') as HTMLAnchorElement | null;
+		const csDoneBtn = document.getElementById('cs-done-btn');
+		const csMethod = document.getElementById('cs-method') as HTMLSelectElement | null;
+		const csDiscount = document.getElementById('cs-discount') as HTMLInputElement | null;
+		const csCashWrap = document.getElementById('cs-cash-wrap');
+		const csReceived = document.getElementById('cs-received') as HTMLInputElement | null;
+		const csChange = document.getElementById('cs-change');
+		const csTotalEl = document.getElementById('cs-total');
+		const csItemsEl = document.getElementById('cs-items');
+		const csWarning = document.getElementById('cs-warning');
+		const csError = document.getElementById('cs-error');
+		const csDeliveryId = document.getElementById('cs-delivery-id') as HTMLInputElement | null;
+		const csTitle = document.getElementById('cs-title');
+		const csSubmit = document.getElementById('cs-submit-btn') as HTMLButtonElement | null;
+		let csSubtotal = 0;
+		let csEstimatedTotal = 0;
+
+		const updateCsChange = () => {
+			if (!csChange || !csReceived) return;
+			const rec = Number(csReceived.value || 0);
+			const diff = Math.round((rec - csEstimatedTotal) * 100) / 100;
+			csChange.textContent =
+				diff >= 0
+					? `Cambio estimado: ${fmtMoney(diff)}`
+					: `Faltan ${fmtMoney(Math.abs(diff))}`;
+		};
+
+		const recalcCsTotal = () => {
+			const disc = Math.max(0, Number(csDiscount?.value || 0));
+			csEstimatedTotal = Math.max(0, Math.round((csSubtotal - disc) * 100) / 100);
+			if (csTotalEl) csTotalEl.textContent = fmtMoney(csEstimatedTotal);
+			if (csReceived && csMethod?.value === 'efectivo') {
+				csReceived.value = csEstimatedTotal.toFixed(2);
+			}
+			updateCsChange();
+		};
+
+		csMethod?.addEventListener('change', () => {
+			const isCash = csMethod.value === 'efectivo';
+			csCashWrap?.classList.toggle('hidden', !isCash);
+			if (isCash) updateCsChange();
+		});
+		csDiscount?.addEventListener('input', recalcCsTotal);
+		csReceived?.addEventListener('input', updateCsChange);
+		csDoneBtn?.addEventListener('click', () => window.location.reload());
+
+		dConvertSaleBtn?.addEventListener('click', () => {
+			if (!currentDetailForSale?.id) return;
+			const items = Array.isArray(currentDetailForSale.delivery_items)
+				? (currentDetailForSale.delivery_items as Array<{
+						product_id?: string | null;
+						product_name?: string;
+						quantity?: number;
+						unit?: string;
+						products?: { sale_price?: number; is_active?: boolean } | null;
+				  }>)
+				: [];
+			const rawCatalog = items.filter((i) => Boolean(i.product_id) && Number(i.quantity ?? 0) > 0);
+			const freeCount = items.length - rawCatalog.length;
+
+			// Agrupar por product_id para coincidir con el RPC
+			const groupedMap = new Map<
+				string,
+				{ product_id: string; product_name: string; quantity: number; unitPrice: number; isActive: boolean }
+			>();
+			for (const i of rawCatalog) {
+				const pid = String(i.product_id);
+				const joined = Array.isArray(i.products) ? i.products[0] : i.products;
+				const unitPrice =
+					joined?.sale_price !== undefined
+						? Number(joined.sale_price)
+						: (productPrices[pid] ?? 0);
+				const isActive = joined?.is_active !== false;
+				const prev = groupedMap.get(pid);
+				if (prev) {
+					prev.quantity = Math.round((prev.quantity + Number(i.quantity ?? 0)) * 1000) / 1000;
+				} else {
+					groupedMap.set(pid, {
+						product_id: pid,
+						product_name: String(i.product_name ?? 'Producto'),
+						quantity: Math.round(Number(i.quantity ?? 0) * 1000) / 1000,
+						unitPrice,
+						isActive,
+					});
+				}
+			}
+			const catalogItems = Array.from(groupedMap.values());
+			const inactiveItems = catalogItems.filter((i) => !i.isActive);
+
+			csSubtotal =
+				Math.round(
+					catalogItems.reduce((sum, i) => sum + i.unitPrice * i.quantity, 0) * 100
+				) / 100;
+
+			if (csTitle) {
+				csTitle.textContent = `Registrar venta · ${currentDetailForSale.customer_name ?? 'Entrega'}`;
+			}
+			if (csDeliveryId) csDeliveryId.value = String(currentDetailForSale.id);
+			if (csItemsEl) {
+				csItemsEl.innerHTML = catalogItems
+					.map((i) => {
+						const sub = Math.round(i.unitPrice * i.quantity * 100) / 100;
+						return `<div class="flex items-center justify-between gap-2 text-slate-700">
+							<span class="truncate">${esc(i.quantity)} × ${esc(i.product_name)}${i.isActive ? '' : ' <span class="text-red-600">(inactivo)</span>'}</span>
+							<span class="shrink-0 font-mono font-semibold tabular-nums">${fmtMoney(sub)}</span>
+						</div>`;
+					})
+					.join('');
+			}
+			if (csWarning) {
+				const warnings: string[] = [];
+				if (freeCount > 0) {
+					warnings.push(
+						`${freeCount} ${freeCount === 1 ? 'producto libre no pertenece' : 'productos libres no pertenecen'} al catálogo y no se incluirá${freeCount === 1 ? '' : 'n'} en esta venta.`
+					);
+				}
+				if (inactiveItems.length > 0) {
+					warnings.push(
+						`Hay productos inactivos (${inactiveItems.map((i) => i.product_name).join(', ')}). Reactívalos antes de cobrar.`
+					);
+				}
+				if (warnings.length > 0) {
+					csWarning.textContent = `Aviso: ${warnings.join(' ')}`;
+					csWarning.classList.remove('hidden');
+				} else {
+					csWarning.classList.add('hidden');
+				}
+			}
+			if (csDiscount) csDiscount.value = '0';
+			if (csMethod) csMethod.value = 'efectivo';
+			csCashWrap?.classList.remove('hidden');
+			recalcCsTotal();
+			csError?.classList.add('hidden');
+			csFormView?.classList.remove('hidden');
+			csSuccessView?.classList.add('hidden');
+
+			close('detail-modal');
+			open('convert-sale-modal');
+		});
+
+		document.getElementById('convert-sale-form')?.addEventListener('submit', async (e) => {
+			e.preventDefault();
+			if (!csDeliveryId || !csMethod || !csError) return;
+			csError.classList.add('hidden');
+			if (csSubmit) csSubmit.disabled = true;
+
+			try {
+				const isCash = csMethod.value === 'efectivo';
+				const discount = Math.max(0, Number(csDiscount?.value ?? 0));
+				const res = await fetch('/api/deliveries/convert-sale', {
+					method: 'POST',
+					headers: { 'Content-Type': 'application/json' },
+					body: JSON.stringify({
+						delivery_id: csDeliveryId.value,
+						payment_method: csMethod.value,
+						discount,
+						amount_received: isCash ? Number(csReceived?.value ?? 0) : null,
+					}),
+				});
+				const payload = await res.json().catch(() => ({}));
+				if (!res.ok) {
+					csError.textContent = payload?.error || 'No se pudo registrar la venta.';
+					csError.classList.remove('hidden');
+					return;
+				}
+				const sale = payload?.sale ?? {};
+				if (csSuccessTitle) {
+					csSuccessTitle.textContent = `Venta #${sale.folio ?? ''} registrada`;
+				}
+				if (csSuccessMeta) {
+					csSuccessMeta.textContent = `Total cobrado: ${fmtMoney(Number(sale.total ?? csEstimatedTotal))}`;
+				}
+				if (csTicketLink && sale.folio) {
+					csTicketLink.href = `/ventas?folio=${encodeURIComponent(String(sale.folio))}`;
+				}
+				csFormView?.classList.add('hidden');
+				csSuccessView?.classList.remove('hidden');
+			} catch {
+				csError.textContent = 'Error de conexión con el servidor.';
+				csError.classList.remove('hidden');
+			} finally {
+				if (csSubmit) csSubmit.disabled = false;
+			}
 		});
 	</script>
 </AppLayout>

@@ -269,12 +269,20 @@ export const PATCH: APIRoute = async ({ request, locals }) => {
 		return json({ error: 'Entrega no encontrada o sin acceso.' }, 404);
 	}
 
+	if (role === 'repartidor' && current.assigned_to !== locals.user!.id) {
+		return json({ error: 'No tienes permiso para actualizar esta entrega.' }, 403);
+	}
+
+	if (current.status === 'entregado' || current.status === 'cancelado') {
+		return json(
+			{ error: 'Esta entrega ya está finalizada o cancelada y no se puede modificar.' },
+			400
+		);
+	}
+
 	const updates: Record<string, unknown> = {};
 
 	if (role === 'repartidor') {
-		if (current.assigned_to !== locals.user!.id) {
-			return json({ error: 'No tienes permiso para actualizar esta entrega.' }, 403);
-		}
 		if (status !== 'en_camino' && status !== 'entregado') {
 			return json({ error: 'Solo puedes cambiar el estado a En camino o Entregado.' }, 403);
 		}

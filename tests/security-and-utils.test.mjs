@@ -35,6 +35,7 @@ import {
 	setCachedProfile,
 } from '../src/lib/profile-cache.ts';
 import {
+	aggregateSaleItems,
 	allowsDecimalQuantity,
 	getQuantityStep,
 	isValidQuantityForUnit,
@@ -200,6 +201,16 @@ describe('Verificaciones estáticas de regresión de seguridad y SOLID', () => {
 		assert.match(code, /entregado.*cancelado/);
 	});
 
+	test('deliveries/convert-sale.ts valida roles, descuento y usa RPC atómica convert_delivery_to_sale', () => {
+		const code = readSrc('src/pages/api/deliveries/convert-sale.ts');
+		assert.match(code, /requireRole\(/);
+		assert.match(code, /'admin',\s*'cajero'/);
+		assert.match(code, /rpc\('convert_delivery_to_sale'/);
+		assert.match(code, /p_discount/);
+		assert.doesNotMatch(code, /rpc\('create_sale'/);
+		assert.doesNotMatch(code, /function\s+json\s*\(/);
+	});
+
 	test('customers.ts valida roles, PHONE_REGEX, mapPgErrorStatus y baja lógica', () => {
 		const code = readSrc('src/pages/api/customers.ts');
 		assert.match(code, /requireRole\(/);
@@ -251,6 +262,7 @@ describe('Verificaciones estáticas de regresión de seguridad y SOLID', () => {
 			'src/pages/api/categories.ts',
 			'src/pages/api/customers.ts',
 			'src/pages/api/deliveries.ts',
+			'src/pages/api/deliveries/convert-sale.ts',
 			'src/pages/api/inventory.ts',
 			'src/pages/api/products.ts',
 			'src/pages/api/sales.ts',
@@ -314,6 +326,21 @@ describe('Regla de decimales por unidad (src/lib/catalog.ts)', () => {
 		assert.equal(isValidQuantityForUnit(0.5, 'paq'), false);
 		assert.equal(isValidQuantityForUnit(NaN, 'kg'), false);
 		assert.equal(isValidQuantityForUnit(Infinity, 'lt'), false);
+	});
+
+	test('aggregateSaleItems agrupa product_id duplicados y descarta cantidades inválidas', () => {
+		const grouped = aggregateSaleItems([
+			{ product_id: 'p1', quantity: 1 },
+			{ product_id: 'p2', quantity: 2.5 },
+			{ product_id: 'p1', quantity: 1 },
+			{ product_id: 'p2', quantity: 0.25 },
+			{ product_id: 'p3', quantity: 0 },
+			{ product_id: '  ', quantity: 3 },
+		]);
+		assert.deepEqual(grouped, [
+			{ product_id: 'p1', quantity: 2 },
+			{ product_id: 'p2', quantity: 2.75 },
+		]);
 	});
 
 	test('vistas y APIs usan helpers de validación de unidad', () => {

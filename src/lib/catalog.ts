@@ -125,3 +125,24 @@ export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
 export function isPaymentMethod(value: string): value is PaymentMethod {
 	return (PAYMENT_METHODS as readonly string[]).includes(value);
 }
+
+/**
+ * Agrupa partidas de venta por `product_id` sumando sus cantidades (redondeadas a 3 decimales)
+ * para evitar renglones duplicados antes de enviar al RPC `create_sale`.
+ */
+export function aggregateSaleItems(
+	items: ReadonlyArray<{ product_id: string; quantity: number }>
+): Array<{ product_id: string; quantity: number }> {
+	const totals = new Map<string, number>();
+	for (const item of items) {
+		const id = String(item.product_id ?? '').trim();
+		const qty = Number(item.quantity ?? 0);
+		if (!id || !Number.isFinite(qty) || qty <= 0) continue;
+		const next = Math.round(((totals.get(id) ?? 0) + qty) * 1000) / 1000;
+		totals.set(id, next);
+	}
+	return Array.from(totals.entries()).map(([product_id, quantity]) => ({
+		product_id,
+		quantity,
+	}));
+}

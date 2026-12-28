@@ -1,5 +1,5 @@
 import type { APIRoute } from 'astro';
-import { isPaymentMethod } from '../../lib/catalog';
+import { aggregateSaleItems, isPaymentMethod } from '../../lib/catalog';
 import { json, mapPgErrorStatus, requireAdmin, requireRole } from '../../lib/http';
 
 const requirePosAccess = (locals: App.Locals) =>
@@ -77,10 +77,15 @@ export const POST: APIRoute = async ({ request, locals }) => {
 		payments = parsed;
 	}
 
-	const items = rawItems.map((item: { product_id?: unknown; quantity?: unknown }) => ({
-		product_id: String(item?.product_id ?? '').trim(),
-		quantity: Number(item?.quantity ?? 0),
-	}));
+	const items = aggregateSaleItems(
+		rawItems.map((item: { product_id?: unknown; quantity?: unknown }) => ({
+			product_id: String(item?.product_id ?? '').trim(),
+			quantity: Number(item?.quantity ?? 0),
+		}))
+	);
+	if (items.length === 0) {
+		return json({ error: 'Agrega al menos un producto válido con cantidad mayor a 0.' }, 400);
+	}
 
 	const { data, error } = await locals.supabase.rpc('create_sale', {
 		p_items: items,

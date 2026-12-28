@@ -202,6 +202,7 @@ for (const s of sales) {
 												type="button"
 												class="rounded-lg border border-kaja-primary/30 bg-kaja-primary/5 px-3 py-1.5 text-xs font-semibold text-kaja-primary hover:bg-kaja-primary/10"
 												data-detail-btn
+												data-folio={String(s.folio)}
 												data-sale={JSON.stringify({ ...s, cashier })}
 											>
 												Ver detalle
@@ -212,7 +213,7 @@ for (const s of sales) {
 												data-reprint-btn
 												data-sale={JSON.stringify({ ...s, cashier })}
 											>
-												Reimprimir
+												Imprimir
 											</button>
 											{isAdmin && s.status === 'completada' && (
 												<button
@@ -270,7 +271,7 @@ for (const s of sales) {
 					id="detail-reprint-btn"
 					class="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:border-kaja-primary hover:text-kaja-primary"
 				>
-					Reimprimir ticket
+					Imprimir ticket
 				</button>
 				<button
 					type="button"
@@ -429,7 +430,7 @@ for (const s of sales) {
 			ticketEl.innerHTML = `
 				<div style="text-align:center;margin-bottom:8px;">
 					<div style="font-size:16px;font-weight:700;">Kaja+</div>
-					<div>Reimpresión · Folio #${esc(sale.folio)}</div>
+					<div>Folio #${esc(sale.folio)}</div>
 					<div>${dateStr}</div>
 					<div>Atendió: ${esc(sale.cashier || 'Cajero')}</div>
 					${sale.status === 'cancelada' ? '<div style="font-weight:700;margin-top:4px;">*** CANCELADA ***</div>' : ''}
@@ -621,6 +622,15 @@ for (const s of sales) {
 		document.getElementById('detail-reprint-btn')?.addEventListener('click', () => {
 			if (currentDetailSale) printSaleTicket(currentDetailSale);
 		});
+
+		// Apertura automática por URL (?folio=...) al navegar desde Entregas
+		const initialFolio = new URLSearchParams(window.location.search).get('folio')?.trim();
+		if (initialFolio) {
+			const matchBtn = Array.from(
+				document.querySelectorAll<HTMLButtonElement>('[data-detail-btn]')
+			).find((b) => b.dataset.folio === initialFolio);
+			matchBtn?.click();
+		}
 
 		// Cancelación admin
 		const cancelModal = document.getElementById('cancel-modal');

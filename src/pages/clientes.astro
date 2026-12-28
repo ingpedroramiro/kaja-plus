@@ -269,6 +269,13 @@ const inactiveCount = customers.length - activeCount;
 		fSearch?.addEventListener('input', applyFilters);
 		fStatus?.addEventListener('change', applyFilters);
 
+		// Prefiltro por URL (?q=...) al navegar desde Entregas
+		const initialQuery = new URLSearchParams(window.location.search).get('q')?.trim();
+		if (initialQuery && fSearch) {
+			fSearch.value = initialQuery;
+			applyFilters();
+		}
+
 		const modal = document.getElementById('customer-modal');
 		const modalTitle = document.getElementById('modal-title');
 		const cId = document.getElementById('c-id') as HTMLInputElement | null;
